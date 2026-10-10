@@ -5,6 +5,8 @@
 组成前台显示缓冲和后台绘制缓冲；没有使用官方 PSRAM IP。
 
 当前内核启用的具体指令和关闭的扩展见 [INSTRUCTION_SET.md](INSTRUCTION_SET.md)。
+当前 GPU/PSRAM 的软件调用、MMIO 和 RTL 数据通路见
+[PSRAM_GPU_SOFTWARE_AND_RTL.md](docs/PSRAM_GPU_SOFTWARE_AND_RTL.md)。
 
 ## 当前硬件结构
 
@@ -18,11 +20,17 @@ UART RX -> 裸字节程序加载器 -> 16 KiB 程序 BSRAM
                                       |
               +-----------------------+-----------------------+
               |                       |                       |
-       16 KiB 数据 BSRAM          UART TX MMIO      4 MiB 后台 PSRAM 窗口
-                                                               |
-                                         CPU / GPU -> switcher <- HDMI
-                                                        |   |
-                                                     PHY0   PHY1
+       16 KiB 数据 BSRAM          UART TX MMIO       PSRAM 事务 MMIO
+                                                           |
+                                              CPU --+      +-- 矩形 GPU
+                                                    v      v
+                                              请求环 -> 执行器 -> 完成环
+                                                        |
+                                                  单根 BACK burst
+                                                        |
+                                              switcher <- HDMI FRONT
+                                                  |   |
+                                               PHY0   PHY1
                                                                |
                                       128 B burst DMA -> async BSRAM FIFO
                                                                |
@@ -37,28 +45,36 @@ PLL 直接固化窗口中点 5，不再提供软件调相或扫相训练。第�
 ## 目录
 
 ```text
-GW1N-9_rv32/
+GW1NR9_rv32/
 ├── README.md
 ├── INSTRUCTION_SET.md       # 当前 RV32I 指令、伪指令和未启用扩展
-├── firmware/
-│   ├── hi.S                 # 手写 RV32I 示例：打印 hi 后死循环
-│   ├── hi.bin               # UART 下载用裸二进制，36 字节
-│   └── hi.hex               # 仿真 testbench 使用的逐字节十六进制文件
+├── docs/
+│   └── PSRAM_GPU_SOFTWARE_AND_RTL.md # 软件调用与硬件实现
 ├── rv32/
-│   ├── picorv32.v           # PicoRV32 原始核心
+│   ├── picorv32/
+│   │   └── picorv32.v       # PicoRV32 原始核心
 │   ├── rv32top.v            # 当前 FPGA 顶层
 │   ├── busMember/
 │   │   ├── busManager.v     # 地址译码与 native bus 路由
-│   │   ├── psramController.v # CPU 32 位访问、跨时钟和 PSRAM 配置寄存器
-│   │   ├── psramSwitcher.v   # front/back die 交换与 CPU/GPU 仲裁
-│   │   ├── psramPhy.v        # 单个 x8 die 的 CA/RWDS/DDR PHY 状态机
 │   │   ├── uartProgramMemory.v # 16 KiB UART 装载程序 BSRAM
 │   │   ├── rv32RegisterRam.v   # 16 KiB 数据 BSRAM
 │   │   ├── UARTRX.v         # 50 MHz / 115200 / 8-N-1 接收器
 │   │   ├── UARTTX.v         # 50 MHz / 115200 / 8-N-1 发送器
 │   │   └── UARTTX_MMIO.v    # PicoRV32 总线到 UART TX 的 MMIO 包装
+│   ├── PSRAM/
+│   │   ├── psramSubsystem.v # 子系统顶层、MMIO、CDC 与两颗 PHY
+│   │   ├── psramSwitcher.v  # FRONT/BACK 映射与原子换页
+│   │   ├── psramBackFabric.v # 请求环、执行器、完成环的结构连接
+│   │   ├── psramCpuMMIO.v   # CPU 4 字节事务邮箱
+│   │   ├── psramRequestIngress.v # CPU/GPU 帧入口与轮转选择
+│   │   ├── psramTxRing.v    # 8 槽请求环，一块 1024x18 BSRAM
+│   │   ├── psramTransactionEngine.v # 帧到物理 burst 的拆分执行
+│   │   ├── psramRxRing.v    # 8 槽完成环，一块 1024x18 BSRAM
+│   │   ├── psramResponseDispatcher.v # CPU/GPU 完成分发
+│   │   └── psramPhy.v       # 单个 x8 die 的 CA/RWDS/DDR PHY
 │   ├── GPU/
-│   │   └── rectangleGpu.v   # RGB565 矩形裁剪与 64-pixel 长写事务
+│   │   ├── rectangleGpu.v   # RGB565 矩形裁剪与帧事务生成
+│   │   └── gpuFontMemory.v  # CPU/GPU 共用的 2 KiB 字模 BSRAM
 │   ├── HDMI/
 │   │   ├── hdmiClock.v      # 126.667 MHz TMDS 与 25.333 MHz 像素时钟
 │   │   ├── hdmiTmdsEncoder.v # 8-bit 视频/控制符号到 10-bit TMDS
@@ -69,15 +85,12 @@ GW1N-9_rv32/
 ├── tools/
 │   └── uart_loader_gui.py   # 图形化程序下载和串口监听工具
 ├── legacy/
-│   └── UART_Flash.v         # 旧字节核心实验代码，当前系统不使用
-├── tb_busManager.v
-├── tb_UARTTX_MMIO.v
-├── tb_rv32top.v
-└── uartVerifyTest/          # 早期独立 UART 上板验证工程
+│   └── tests/               # 历史 testbench，不属于当前回归
+└── tb/                      # 当前模块与 PSRAM 引脚模型回归
 ```
 
-`legacy/UART_Flash.v` 是旧实验模块，不被当前 `rv32top` 例化，并且依赖旧的
-`GowinFlash` 模块。构建当前 RV32 系统时不要把它加入源文件列表。
+本机历史 PSRAM 上板快照和早期 UART 实验被 `.gitignore` 排除，不属于当前
+可构建工程。构建位流只使用 `GW1NR9_rv32.gprj` 列出的 RTL 文件。
 
 ## Gowin 工程源文件
 
@@ -85,12 +98,20 @@ GW1N-9_rv32/
 
 ```text
 rv32/rv32top.v
-rv32/picorv32.v
+rv32/picorv32/picorv32.v
 rv32/busMember/busManager.v
-rv32/busMember/psramController.v
-rv32/busMember/psramSwitcher.v
-rv32/busMember/psramPhy.v
+rv32/PSRAM/psramSubsystem.v
+rv32/PSRAM/psramSwitcher.v
+rv32/PSRAM/psramBackFabric.v
+rv32/PSRAM/psramCpuMMIO.v
+rv32/PSRAM/psramRequestIngress.v
+rv32/PSRAM/psramTxRing.v
+rv32/PSRAM/psramTransactionEngine.v
+rv32/PSRAM/psramRxRing.v
+rv32/PSRAM/psramResponseDispatcher.v
+rv32/PSRAM/psramPhy.v
 rv32/GPU/rectangleGpu.v
+rv32/GPU/gpuFontMemory.v
 rv32/busMember/uartProgramMemory.v
 rv32/busMember/rv32RegisterRam.v
 rv32/busMember/UARTRX.v
@@ -131,9 +152,10 @@ create_clock -name clock50MHz -period 20.000 \
 | `0x0000_0000`–`0x0000_3fff` | 16 KiB | UART 装载的程序 BSRAM，只供 CPU 读取 |
 | `0x0000_4000`–`0x0000_7fff` | 16 KiB | 数据 BSRAM |
 | `0x0100_0000`–`0x0100_ffff` | 64 KiB | MMIO 窗口 |
-| `0x0200_0000`–`0x023f_ffff` | 4 MiB | 当前后台 die 的逻辑 PSRAM 窗口 |
 | `0x0300_0000`–`0x0300_0fff` | 4 KiB | HDMI/PSRAM 状态、魔数和 HDMI 使能 |
 | `0x0300_1000`–`0x0300_1fff` | 4 KiB | front/back SwapController |
+| `0x0300_2000`–`0x0300_2fff` | 4 KiB | CPU 到 BACK PSRAM 的 4 字节事务邮箱 |
+| `0x0300_3000`–`0x0300_3fff` | 4 KiB | 2 KiB GPU 字模/工作 BSRAM 页面 |
 | `0x0300_f000`–`0x0300_ffff` | 4 KiB | 矩形 GPU MMIO |
 
 PicoRV32 的复位入口是 `0x0000_0100`，IRQ 入口位于 `0x0000_0000`，初始栈顶
@@ -142,24 +164,24 @@ PicoRV32 的复位入口是 `0x0000_0100`，IRQ 入口位于 `0x0000_0000`，初
 `syn_ramstyle="block_ram"` 推导属性。存储数组本身不会在复位时清零，以免
 破坏 BSRAM 推导；软件不能读取尚未写入的数据 RAM。
 
-PSRAM 两个物理 die 各为 4 MiB。HDMI 端独占逻辑前台 die；CPU 与矩形 GPU
-共享逻辑后台 die，GPU 在事务边界拥有更高优先级。向 `0x0300_1008`
-写 bit 0 只挂起交换请求，只有 HDMI 给出一帧完成脉冲、在途事务全部结束后，
-switcher 才原子翻转 front/back 映射。没有 HDMI 时可同时写 bit 1 注入软件
-帧完成脉冲完成启动期换页；软件接口见 `hostutil/include/SwapController.h`。
+PSRAM 两个物理 die 各为 4 MiB。HDMI 独占逻辑 FRONT；CPU 与矩形 GPU 通过
+同一对 8 槽事务环访问逻辑 BACK。请求帧固定占 256 字节槽位，前 16 字节是
+描述符，后面保存最多 128 字节载荷及逐字节写掩码。同拍 CPU/GPU 冲突采用
+轮转选择；整帧提交后严格按环中顺序执行，不存在固定优先级或中途抢占。
 
-若帧完成时矩形 GPU 仍在执行一个多突发任务，switcher 会停止接收新的 CPU
-和 HDMI 事务，但允许该 GPU 任务剩余的突发继续写入原 back die。等 GPU 整个
-任务结束且两颗 die 都回到 ready，才执行映射翻转，因此一个矩形不会被拆到
-两颗 die。GPU busy 期间对参数寄存器或 START 的写操作会正常总线应答但被丢弃。
-
-PHY、switcher 与 GPU/HDMI 端口统一使用 1..64 个 16-bit beat 的
-突发接口（最大 128 字节）。CPU 的一次 `lw/sw` 只发送一次 CA，随后用两个
-连续的低 16 位 beat 完成；32 位拆分和拼接留在 CPU bridge 内，软件看到的
-访问语义不变。读突发启动后不能反压，因此 HDMI DMA 只有在异步 FIFO 能容纳
+CPU 不再拥有 `0x0200_0000` 直映射窗口。软件通过 `PSRAM_Queue_Read32()` 和
+`PSRAM_Queue_Write32()` 提交一条 4 字节请求；CPU 邮箱只允许一条在途事务。
+执行器把帧拆成 1..64 个 16-bit beat 的物理 burst，自动避开 PSRAM 的
+128 字节回绕边界。读突发启动后不能反压，因此 HDMI DMA 只有在异步 FIFO 能容纳
 完整 64-beat 突发时才发命令。PHY 上电写 CR0=`0x9FEC`，把器件的回绕长度也
 明确设为 128 字节。HDMI 的 64-beat 事务天然按 128 字节对齐；GPU 从任意 X
 开始时会先缩短第一笔事务，保证任何一笔写 burst 都不跨 128 字节物理边界。
+
+向 `0x0300_1008` 写 bit 0 只记录交换请求。GPU 忙时 BACK 入口保持开放，允许
+同一作业继续生成后续 burst，HDMI 仍重复刷新旧 FRONT；GPU 结束后入口关闭并
+排空已提交事务，随后才通知 HDMI 在下一完整帧边界停住并原子换页。因此矩形
+不会横跨两颗 die，等待较慢绘制时也不会让显示端半帧断流。没有 HDMI 时可在
+同一次写入设置 bit 1，注入启动期软件帧边界。
 
 ## HDMI framebuffer
 
@@ -177,7 +199,7 @@ burst 完成且两个 PHY 都空闲时发生。随后写 `0x0300_001c` bit 0 启
 动画阶段 CPU 不再直接读写 framebuffer。软件在每颗物理 die 上分别记住该
 缓冲区中方块的旧坐标；每帧先用灰色 GPU 矩形擦除旧方块，再在 64 点椭圆轨迹
 的新坐标绘制 24x24 绿色方块，等 GPU idle 后请求正常 HDMI 帧边界 swap。
-因此这个演示会持续覆盖矩形拆 burst、GPU/CPU 仲裁、双缓冲和原子换帧链路。
+因此这个演示会持续覆盖矩形拆 burst、CPU/GPU 事务排队、双缓冲和原子换帧链路。
 
 启动时的 GPU readback 自测只用对齐 `lw/sw` 读取两个一组的 RGB565 像素。
 失败结果是位掩码：bit 0 为跨 128-byte burst 的矩形，bit 1 为右下角裁剪，
@@ -204,8 +226,9 @@ GPU 页面从 `0x0300_f000` 开始：
 | `0x20` | R | `{height=480, width=640}` |
 
 硬件会把矩形裁剪到 framebuffer，按 1280 字节 stride 逐行寻址，再把每行
-拆成最多 64 个 RGB565 像素、且不跨 128 字节物理边界的长事务。纯色数据直接流向 PHY，因此这一版
-不消耗额外 BSRAM。bit 0 busy 有效期间，所有写寄存器访问都会被忽略，软件
+拆成最多 64 个 RGB565 像素、且不跨 128 字节物理边界的帧事务。纯色数据先进入
+TX 环，再由执行器转换成 PHY burst；这一版 GPU 本身不需要像素 BSRAM。bit 0
+busy 有效期间，所有写寄存器访问都会被忽略，软件
 必须等 idle 后再完整写入下一组参数。软件封装分别位于 `GPU.c`、`SwapController.c` 和
 `HDMI_PSRAM.c`。
 
@@ -231,7 +254,7 @@ GPU 页面从 `0x0300_f000` 开始：
 从仓库根目录启动 GUI：
 
 ```bash
-python3 GW1N-9_rv32/tools/uart_loader_gui.py
+python3 tools/uart_loader_gui.py
 ```
 
 上板顺序：
@@ -247,44 +270,15 @@ python3 GW1N-9_rv32/tools/uart_loader_gui.py
 
 ## 自检仿真
 
-以下命令均在仓库根目录执行。
-
-总线路由测试：
+在本目录运行当前 CPU/GPU/HDMI/PSRAM 回归（需要 Icarus Verilog）：
 
 ```bash
-iverilog -g2012 -s tb_busManager -o /tmp/tb_busManager \
-    GW1N-9_rv32/rv32/busMember/busManager.v \
-    GW1N-9_rv32/tb_busManager.v
-vvp /tmp/tb_busManager
+bash tb/run_current.sh
 ```
 
-UART TX MMIO 回环测试：
-
-```bash
-iverilog -g2012 -s tb_UARTTX_MMIO -o /tmp/tb_UARTTX_MMIO \
-    GW1N-9_rv32/rv32/busMember/UARTRX.v \
-    GW1N-9_rv32/rv32/busMember/UARTTX.v \
-    GW1N-9_rv32/rv32/busMember/UARTTX_MMIO.v \
-    GW1N-9_rv32/tb_UARTTX_MMIO.v
-vvp /tmp/tb_UARTTX_MMIO
-```
-
-整机测试（UART 下载 `hi.bin`、按键启动、输出 `hi`、进入死循环）：
-
-```bash
-iverilog -g2012 -s tb_rv32top -o /tmp/tb_rv32top \
-    GW1N-9_rv32/rv32/picorv32.v \
-    GW1N-9_rv32/rv32/rv32top.v \
-    GW1N-9_rv32/rv32/busMember/busManager.v \
-    GW1N-9_rv32/rv32/busMember/uartProgramMemory.v \
-    GW1N-9_rv32/rv32/busMember/rv32RegisterRam.v \
-    GW1N-9_rv32/rv32/busMember/UARTRX.v \
-    GW1N-9_rv32/rv32/busMember/UARTTX.v \
-    GW1N-9_rv32/rv32/busMember/UARTTX_MMIO.v \
-    GW1N-9_rv32/rv32/miscmodule/ButtonDebounce.v \
-    GW1N-9_rv32/tb_rv32top.v
-vvp /tmp/tb_rv32top
-```
-
-综合完成后应检查程序 RAM 和数据 RAM 都被推导为 BSRAM，并确认 50 MHz
-时钟的 setup/hold 时序均无违例。
+要包含 PLL 占空比回归，给脚本传入安装版 Gowin
+`simlib/gw1n/prim_sim.v` 路径。测试清单与模型限制见
+[tb/README.md](tb/README.md) 和
+[PSRAM_PIN_MODEL.md](tb/PSRAM_PIN_MODEL.md)。历史
+`hi` 整机测试已移入 `legacy/tests/`，不能拿它代表当前 GPU/HDMI 功能。
+综合后还应检查时序报告；内部零违例不等于片内 PSRAM I/O 时序已完整约束。

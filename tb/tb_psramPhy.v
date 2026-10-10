@@ -42,6 +42,10 @@ module tb_psramPhy;
     wire w_take;
     wire [15:0] r_data;
     wire r_valid, r_last, busy, done, initDone;
+    reg diag_valid = 1'b0;
+    wire diag_ready, diag_done;
+    wire [15:0] diag_data;
+    wire [47:0] diag_trace;
     wire ck, ck_n, cs_n, psreset_n, rwds;
     wire [7:0] dq;
 
@@ -49,6 +53,11 @@ module tb_psramPhy;
         .clk(clk), .clk_p(clk_p), .reset_n(reset_n),
         .cmd_valid(cmd_valid), .cmd_ready(cmd_ready),
         .cmd_write(cmd_write), .cmd_addr(cmd_addr), .cmd_words(cmd_words),
+        .read_tap(4'd0),
+        .write_tap(4'd7),
+        .diag_cr0_valid(diag_valid), .diag_cr0_ready(diag_ready),
+        .diag_cr0_data(diag_data), .diag_cr0_done(diag_done),
+        .diag_rwds_trace(diag_trace),
         .w_data(w_data), .w_mask(w_mask), .w_take(w_take),
         .r_data(r_data), .r_valid(r_valid), .r_last(r_last),
         .busy(busy), .done(done), .initDone(initDone),
@@ -77,7 +86,7 @@ module tb_psramPhy;
             writeBeats <= writeBeats + 1;
             w_data <= w_data + 16'h1111;
         end
-        if (r_valid) begin
+        if (r_valid && !dut.diagCr0Active) begin
             if (r_data !== 16'ha55a)
                 $fatal(1, "read data mismatch: %04x", r_data);
             readBeats <= readBeats + 1;
@@ -106,6 +115,9 @@ module tb_psramPhy;
         cmd_valid = 1'b1;
         @(negedge clk);
         cmd_valid = 1'b0;
+        if (dut.dqSr[63:61] !== 3'b001)
+            $fatal(1, "write CA is not memory-space linear access: %03b",
+                   dut.dqSr[63:61]);
 
         timeout = 0;
         while (!done && timeout < 80) begin
@@ -116,6 +128,8 @@ module tb_psramPhy;
             $fatal(1, "four-beat write did not complete: beats=%0d", writeBeats);
 
         wait (cmd_ready);
+        // 已上板验证的PHY由RWDS在一对IDDR样本之间的翻转确认连续读拍；
+        // fixed 2x只固定最迟起点，不替代返回数据选通。
         force dut.rwdsInRis = 1'b1;
         force dut.rwdsInFal = 1'b0;
         force dut.dqInRis = 8'ha5;
@@ -128,6 +142,9 @@ module tb_psramPhy;
         cmd_valid = 1'b1;
         @(negedge clk);
         cmd_valid = 1'b0;
+        if (dut.dqSr[63:61] !== 3'b101)
+            $fatal(1, "read CA is not memory-space linear access: %03b",
+                   dut.dqSr[63:61]);
 
         timeout = 0;
         while (!done && timeout < 80) begin
@@ -143,7 +160,42 @@ module tb_psramPhy;
         release dut.dqInRis;
         release dut.dqInFal;
 
-        $display("PASS: psramPhy consecutive 16-bit write/read bursts");
+        // Direct CR0 diagnostics bypass the command queue.  Capture the raw
+        // RWDS samples as well as the normal decoded read value.
+        wait (diag_ready);
+        force dut.rwdsInRis = 1'b1;
+        force dut.rwdsInFal = 1'b0;
+        force dut.dqInRis = 8'h9f;
+        force dut.dqInFal = 8'hec;
+        @(negedge clk);
+        diag_valid = 1'b1;
+        @(negedge clk);
+        diag_valid = 1'b0;
+        wait (diag_done);
+        if (diag_data !== 16'h9fec || diag_trace == 48'd0 ||
+            diag_trace[1:0] !== 2'b10)
+            $fatal(1, "CR0 diagnostic trace mismatch: %h %h",
+                   diag_data, diag_trace);
+        release dut.rwdsInRis;
+        release dut.rwdsInFal;
+        release dut.dqInRis;
+        release dut.dqInFal;
+
+        wait (diag_ready);
+        force dut.rwdsInRis = 1'b0;
+        force dut.rwdsInFal = 1'b0;
+        @(negedge clk);
+        diag_valid = 1'b1;
+        @(negedge clk);
+        diag_valid = 1'b0;
+        wait (diag_done);
+        if (diag_data !== 16'hdead || diag_trace !== 48'd0)
+            $fatal(1, "CR0 timeout trace mismatch: %h %h",
+                   diag_data, diag_trace);
+        release dut.rwdsInRis;
+        release dut.rwdsInFal;
+
+        $display("PASS: psramPhy bursts and CR0 RWDS diagnostic trace");
         $finish;
     end
 endmodule

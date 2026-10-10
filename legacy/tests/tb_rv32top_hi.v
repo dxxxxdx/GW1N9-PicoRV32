@@ -1,3 +1,4 @@
+// Historical UART/hi smoke test. The current GPU/PSRAM top is not covered.
 `timescale 1ns / 1ps
 `default_nettype none
 
@@ -60,7 +61,7 @@ module tb_rv32top;
     end
 
     initial begin
-        $readmemh("GW1N-9_rv32/firmware/hi.hex", firmware);
+        $readmemh("legacy/firmware/hi.hex", firmware);
 
         repeat (8) @(posedge clock50MHz);
         @(negedge clock50MHz);

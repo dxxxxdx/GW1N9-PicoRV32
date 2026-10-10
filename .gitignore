@@ -2,8 +2,18 @@
 /build/
 /cmake-build-*/
 /impl/
+/build-phase-probe/
 /*.gprj.user
 /.user
+
+# Local-only board comparison snapshots and unrelated UART experiments.
+/PSRAMReadTest/
+/legacy/UART_Flash.v
+/legacy/firmware/
+/legacy/phase_probe/
+/legacy/tests/tb_psramKnownGoodPin.v
+/legacy/tests/tb_psramPhyParity.v
+/legacy/uartVerifyTest/
 
 # IDE state
 /.idea/

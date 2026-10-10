@@ -16,7 +16,7 @@ module tb_UARTTX_MMIO;
     wire uartIdle;
 
     UARTTX_MMIO dut (
-        .clock50MHz(clock50MHz), .reset_n(reset_n),
+        .clk(clock50MHz), .reset_n(reset_n),
         .mmio_valid(mmio_valid), .mmio_ready(mmio_ready),
         .mmio_addr(mmio_addr), .mmio_wdata(mmio_wdata),
         .mmio_wstrb(mmio_wstrb), .mmio_rdata(mmio_rdata),
@@ -30,7 +30,7 @@ module tb_UARTTX_MMIO;
     wire rxFramingError;
     wire rxBusy;
     UARTRX loopback (
-        .clock50MHz(clock50MHz), .reset_n(reset_n), .uartRx(uartTx),
+        .clk(clock50MHz), .reset_n(reset_n), .uartRx(uartTx),
         .byteData(rxByteData), .byteValid(rxByteValid),
         .framingError(rxFramingError), .busy(rxBusy)
     );
