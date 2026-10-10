@@ -82,11 +82,15 @@ add_executable(firmware
     hostutil/include/HDMI_PSRAM.c
     hostutil/include/SwapController.c
     hostutil/include/GPU.c
+    hostutil/include/PSRAM_Queue.c
+    hostutil/include/GPU_Font.c
     hostutil/dxxdx_start_ld/start.S
     hostutil/dxxdx_start_ld/vectors.S
     hostutil/include/HDMI_PSRAM.h
     hostutil/include/SwapController.h
     hostutil/include/GPU.h
+    hostutil/include/PSRAM_Queue.h
+    hostutil/include/GPU_Font.h
 )
 
 set_target_properties(firmware PROPERTIES

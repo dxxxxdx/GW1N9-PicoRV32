@@ -7,9 +7,10 @@
 //   0x0000_0000 - 0x0000_3fff : 16 KiB program memory window
 //   0x0000_4000 - 0x0000_7fff : 16 KiB SRAM window
 //   0x0100_0000 - 0x0100_ffff : 64 KiB MMIO window
-//   0x0200_0000 - 0x023f_ffff : 4 MiB logical PSRAM back-buffer window
 //   0x0300_0000 - 0x0300_0fff : 4 KiB HDMI/PSRAM config window
 //   0x0300_1000 - 0x0300_1fff : 4 KiB frame-swap controller window
+//   0x0300_2000 - 0x0300_2fff : 4 KiB CPU PSRAM transaction window
+//   0x0300_3000 - 0x0300_3fff : 4 KiB GPU font-memory window
 //   0x0300_f000 - 0x0300_ffff : 4 KiB rectangle-GPU window
 //
 // Downstream addresses are local byte offsets within the selected window.
@@ -23,12 +24,14 @@ module busManager #(
     parameter [31:0] SRAM_MASK     = 32'hffff_c000,
     parameter [31:0] MMIO_BASE     = 32'h0100_0000,
     parameter [31:0] MMIO_MASK     = 32'hffff_0000,
-    parameter [31:0] PSRAM_BASE    = 32'h0200_0000,
-    parameter [31:0] PSRAM_MASK    = 32'hffc0_0000,
     parameter [31:0] PSRAMCFG_BASE = 32'h0300_0000,
     parameter [31:0] PSRAMCFG_MASK = 32'hffff_f000,
     parameter [31:0] SWAPCFG_BASE  = 32'h0300_1000,
     parameter [31:0] SWAPCFG_MASK  = 32'hffff_f000,
+    parameter [31:0] PSRAMTX_BASE  = 32'h0300_2000,
+    parameter [31:0] PSRAMTX_MASK  = 32'hffff_f000,
+    parameter [31:0] FONT_BASE     = 32'h0300_3000,
+    parameter [31:0] FONT_MASK     = 32'hffff_f000,
     parameter [31:0] GPUCFG_BASE   = 32'h0300_f000,
     parameter [31:0] GPUCFG_MASK   = 32'hffff_f000,
 
@@ -37,6 +40,9 @@ module busManager #(
     // when CATCH_ILLINSN is enabled in PicoRV32.
     parameter [31:0] UNMAPPED_RDATA = 32'h0000_0000
 ) (
+    input  wire        clk,
+    input  wire        reset_n,
+
     // PicoRV32 master side
     input  wire        mem_valid,
     input  wire        mem_instr,
@@ -73,15 +79,6 @@ module busManager #(
     output wire [ 3:0] mmio_wstrb,
     input  wire [31:0] mmio_rdata,
 
-    // PSRAM data target. psram_addr is a byte offset 0x000000 through 0x3fffff.
-    output wire        psram_valid,
-    output wire        psram_instr,
-    input  wire        psram_ready,
-    output wire [31:0] psram_addr,
-    output wire [31:0] psram_wdata,
-    output wire [ 3:0] psram_wstrb,
-    input  wire [31:0] psram_rdata,
-
     // PSRAM config target. psramcfg_addr is 0x000 through 0xfff.
     output wire        psramcfg_valid,
     output wire        psramcfg_instr,
@@ -100,6 +97,24 @@ module busManager #(
     output wire [ 3:0] swapcfg_wstrb,
     input  wire [31:0] swapcfg_rdata,
 
+    // CPU PSRAM transaction target. Address is local to its 4 KiB page.
+    output wire        psramtx_valid,
+    output wire        psramtx_instr,
+    input  wire        psramtx_ready,
+    output wire [31:0] psramtx_addr,
+    output wire [31:0] psramtx_wdata,
+    output wire [ 3:0] psramtx_wstrb,
+    input  wire [31:0] psramtx_rdata,
+
+    // GPU font-memory target. Address is local to its 4 KiB page.
+    output wire        font_valid,
+    output wire        font_instr,
+    input  wire        font_ready,
+    output wire [31:0] font_addr,
+    output wire [31:0] font_wdata,
+    output wire [ 3:0] font_wstrb,
+    input  wire [31:0] font_rdata,
+
     // Rectangle GPU target. Address is local to the final 4 KiB page.
     output wire        gpucfg_valid,
     output wire        gpucfg_instr,
@@ -116,9 +131,10 @@ module busManager #(
     wire flash_select;
     wire sram_select;
     wire mmio_select;
-    wire psram_select;
     wire psramcfg_select;
     wire swapcfg_select;
+    wire psramtx_select;
+    wire font_select;
     wire gpucfg_select;
 
     assign flash_select = (mem_addr & FLASH_MASK) ==
@@ -127,95 +143,101 @@ module busManager #(
                          (SRAM_BASE & SRAM_MASK);
     assign mmio_select = (mem_addr & MMIO_MASK) ==
                          (MMIO_BASE & MMIO_MASK);
-    assign psram_select = (mem_addr & PSRAM_MASK) ==
-                          (PSRAM_BASE & PSRAM_MASK);
     assign psramcfg_select = (mem_addr & PSRAMCFG_MASK) ==
                              (PSRAMCFG_BASE & PSRAMCFG_MASK);
     assign swapcfg_select = (mem_addr & SWAPCFG_MASK) ==
                             (SWAPCFG_BASE & SWAPCFG_MASK);
+    assign psramtx_select = (mem_addr & PSRAMTX_MASK) ==
+                            (PSRAMTX_BASE & PSRAMTX_MASK);
+    assign font_select = (mem_addr & FONT_MASK) ==
+                         (FONT_BASE & FONT_MASK);
     assign gpucfg_select = (mem_addr & GPUCFG_MASK) ==
                            (GPUCFG_BASE & GPUCFG_MASK);
 
-    // Only the selected target sees mem_valid. Address, data and strobes are
-    // combinational pass-through signals and remain stable because PicoRV32
-    // holds its request stable until mem_ready is returned.
-    assign flash_valid = mem_valid && flash_select;
-    assign sram_valid = mem_valid && sram_select;
-    assign mmio_valid = mem_valid && mmio_select;
-    assign psram_valid = mem_valid && psram_select;
-    assign psramcfg_valid = mem_valid && psramcfg_select;
-    assign swapcfg_valid = mem_valid && swapcfg_select;
-    assign gpucfg_valid = mem_valid && gpucfg_select;
+    // 下游完成后，响应先在路由器中寄存一拍。mem_ready 为高的这一拍禁止再次
+    // 驱动下游，避免组合 ready 外设重复执行副作用。
+    wire requestOpen = mem_valid && !mem_ready;
+    assign flash_valid = requestOpen && flash_select;
+    assign sram_valid = requestOpen && sram_select;
+    assign mmio_valid = requestOpen && mmio_select;
+    assign psramcfg_valid = requestOpen && psramcfg_select;
+    assign swapcfg_valid = requestOpen && swapcfg_select;
+    assign psramtx_valid = requestOpen && psramtx_select;
+    assign font_valid = requestOpen && font_select;
+    assign gpucfg_valid = requestOpen && gpucfg_select;
 
     assign flash_instr = mem_instr;
     assign sram_instr = mem_instr;
     assign mmio_instr = mem_instr;
-    assign psram_instr = mem_instr;
     assign psramcfg_instr = mem_instr;
     assign swapcfg_instr = mem_instr;
+    assign psramtx_instr = mem_instr;
+    assign font_instr = mem_instr;
     assign gpucfg_instr = mem_instr;
 
     assign flash_addr = mem_addr - FLASH_BASE;
     assign sram_addr = mem_addr - SRAM_BASE;
     assign mmio_addr = mem_addr - MMIO_BASE;
-    assign psram_addr = mem_addr - PSRAM_BASE;
     assign psramcfg_addr = mem_addr - PSRAMCFG_BASE;
     assign swapcfg_addr = mem_addr - SWAPCFG_BASE;
+    assign psramtx_addr = mem_addr - PSRAMTX_BASE;
+    assign font_addr = mem_addr - FONT_BASE;
     assign gpucfg_addr = mem_addr - GPUCFG_BASE;
 
     assign flash_wdata = mem_wdata;
     assign sram_wdata = mem_wdata;
     assign mmio_wdata = mem_wdata;
-    assign psram_wdata = mem_wdata;
     assign psramcfg_wdata = mem_wdata;
     assign swapcfg_wdata = mem_wdata;
+    assign psramtx_wdata = mem_wdata;
+    assign font_wdata = mem_wdata;
     assign gpucfg_wdata = mem_wdata;
 
     assign flash_wstrb = mem_wstrb;
     assign sram_wstrb = mem_wstrb;
     assign mmio_wstrb = mem_wstrb;
-    assign psram_wstrb = mem_wstrb;
     assign psramcfg_wstrb = mem_wstrb;
     assign swapcfg_wstrb = mem_wstrb;
+    assign psramtx_wstrb = mem_wstrb;
+    assign font_wstrb = mem_wstrb;
     assign gpucfg_wstrb = mem_wstrb;
 
-    assign unmapped_valid = mem_valid && !flash_select && !sram_select &&
-                            !mmio_select && !psram_select && !psramcfg_select &&
-                            !swapcfg_select && !gpucfg_select;
+    assign unmapped_valid = requestOpen && !flash_select && !sram_select &&
+                            !mmio_select && !psramcfg_select &&
+                            !swapcfg_select && !psramtx_select &&
+                            !font_select && !gpucfg_select;
 
-    // Return only the selected target's response to the CPU. The ready input
-    // is additionally gated with mem_valid, so an idle target cannot create a
-    // spurious completion on the CPU side.
-    always @* begin
-        mem_ready = 1'b0;
-        mem_rdata = UNMAPPED_RDATA;
+    wire downstreamReady = (flash_select && flash_ready) ||
+                           (sram_select && sram_ready) ||
+                           (mmio_select && mmio_ready) ||
+                           (psramcfg_select && psramcfg_ready) ||
+                           (swapcfg_select && swapcfg_ready) ||
+                           (psramtx_select && psramtx_ready) ||
+                           (font_select && font_ready) ||
+                           (gpucfg_select && gpucfg_ready) ||
+                           unmapped_valid;
+    wire [31:0] downstreamRdata =
+                    ({32{flash_select}} & flash_rdata) |
+                    ({32{sram_select}} & sram_rdata) |
+                    ({32{mmio_select}} & mmio_rdata) |
+                    ({32{psramcfg_select}} & psramcfg_rdata) |
+                    ({32{swapcfg_select}} & swapcfg_rdata) |
+                    ({32{psramtx_select}} & psramtx_rdata) |
+                    ({32{font_select}} & font_rdata) |
+                    ({32{gpucfg_select}} & gpucfg_rdata) |
+                    ({32{unmapped_valid}} & UNMAPPED_RDATA);
 
-        if (flash_select) begin
-            mem_ready = mem_valid && flash_ready;
-            mem_rdata = flash_rdata;
-        end else if (sram_select) begin
-            mem_ready = mem_valid && sram_ready;
-            mem_rdata = sram_rdata;
-        end else if (mmio_select) begin
-            mem_ready = mem_valid && mmio_ready;
-            mem_rdata = mmio_rdata;
-        end else if (psram_select) begin
-            mem_ready = mem_valid && psram_ready;
-            mem_rdata = psram_rdata;
-        end else if (psramcfg_select) begin
-            mem_ready = mem_valid && psramcfg_ready;
-            mem_rdata = psramcfg_rdata;
-        end else if (swapcfg_select) begin
-            mem_ready = mem_valid && swapcfg_ready;
-            mem_rdata = swapcfg_rdata;
-        end else if (gpucfg_select) begin
-            mem_ready = mem_valid && gpucfg_ready;
-            mem_rdata = gpucfg_rdata;
-        end else begin
-            // Finish unmapped reads and writes immediately. Writes are
-            // discarded; reads return UNMAPPED_RDATA.
-            mem_ready = mem_valid;
-            mem_rdata = UNMAPPED_RDATA;
+    // CPU 只看到本地寄存后的 ready/rdata，地址译码和八路回读 mux 不再落在
+    // PicoRV32 的 mem_ready -> 解码/寄存器堆关键路径上。代价是每次访问多一拍。
+    always @(posedge clk) begin
+        if (!reset_n) begin
+            mem_ready <= 1'b0;
+            mem_rdata <= UNMAPPED_RDATA;
+        end else if (mem_ready) begin
+            mem_ready <= 1'b0;
+        end else if (requestOpen && downstreamReady) begin
+            mem_ready <= 1'b1;
+            mem_rdata <= downstreamRdata;
         end
     end
 endmodule

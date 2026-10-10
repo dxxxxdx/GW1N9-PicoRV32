@@ -21,24 +21,40 @@ module rectangleGpu #(
     output reg  [31:0] mmio_rdata,
 
     output reg         gpu_job_busy,
-    output reg         gpu_cmd_valid,
-    input  wire        gpu_cmd_ready,
-    output wire        gpu_cmd_wr,
-    output reg  [21:0] gpu_cmd_addr,
-    output reg  [ 6:0] gpu_cmd_words,
+    output reg         gpu_req_valid,
+    input  wire        gpu_req_ready,
+    output wire        gpu_req_write,
+    output reg  [15:0] gpu_req_tag,
+    output reg  [21:0] gpu_req_addr,
+    output reg  [ 7:0] gpu_req_length,
+    output wire [15:0] gpu_req_flags,
+    output wire        gpu_w_valid,
+    input  wire        gpu_w_ready,
     output wire [15:0] gpu_w_data,
     output wire [ 1:0] gpu_w_mask,
-    input  wire        gpu_w_take,
-    input  wire        gpu_done
+    output wire        gpu_w_last,
+    input  wire        gpu_submit_done,
+    input  wire        gpu_submit_error,
+    input  wire        gpu_rsp_valid,
+    output wire        gpu_rsp_ready,
+    input  wire        gpu_rsp_write,
+    input  wire [15:0] gpu_rsp_tag,
+    input  wire [ 7:0] gpu_rsp_status
 );
-    localparam [2:0] G_IDLE     = 3'd0,
-                     G_CAPTURE  = 3'd1,
-                     G_COMPARE  = 3'd2,
-                     G_CLIP     = 3'd3,
-                     G_VALIDATE = 3'd4,
-                     G_PREP     = 3'd5,
-                     G_ISSUE    = 3'd6,
-                     G_WAIT     = 3'd7;
+    localparam [3:0] G_IDLE        = 4'd0,
+                     G_CAPTURE     = 4'd1,
+                     G_COMPARE     = 4'd2,
+                     G_CLIP        = 4'd3,
+                     G_VALIDATE    = 4'd4,
+                     G_PREP        = 4'd5,
+                     G_REQUEST     = 4'd6,
+                     G_DATA        = 4'd7,
+                     G_WAIT_SUBMIT = 4'd8,
+                     G_WAIT_RSP    = 4'd9,
+                     G_CHECK_RSP   = 4'd10,
+                     G_ADVANCE     = 4'd11,
+                     G_SPLIT       = 4'd12,
+                     G_FORM_REQ    = 4'd13;
     localparam integer STRIDE_BYTES = FRAME_WIDTH * 2;
     localparam [15:0] FRAME_WIDTH_U16 = FRAME_WIDTH;
     localparam [15:0] FRAME_HEIGHT_U16 = FRAME_HEIGHT;
@@ -127,7 +143,7 @@ module rectangleGpu #(
         endcase
     end
 
-    reg [2:0] gpuState;
+    reg [3:0] gpuState;
     reg [2:0] phyResetPipe = 3'b000;
     reg reqMetaPhy, reqSyncPhy, reqSeenPhy;
     reg [15:0] jobXMetaPhy, jobXSyncPhy;
@@ -148,6 +164,16 @@ module rectangleGpu #(
     reg widthNeedsClip, heightNeedsClip;
     reg [9:0] remainingWords;
     reg [21:0] nextAddr;
+    reg [6:0] burstWords;
+    reg [6:0] beatsRemaining;
+    reg [15:0] nextTagPhy;
+    reg        rspWritePhy;
+    reg [15:0] rspTagPhy;
+    reg [ 7:0] rspStatusPhy;
+    reg        rspErrorPhy;
+    reg [ 6:0] lengthLimitPhy;
+    reg [ 6:0] boundaryLimitPhy;
+    reg        gpuRspReadyReg;
     wire [21:0] jobXExt = {6'd0, xPhy};
     wire [21:0] jobYExt = {6'd0, yPhy};
     // 一行 640 个 RGB565 像素 = 1280 字节 = 1024 + 256，用移位加法算行地址。
@@ -164,10 +190,14 @@ module rectangleGpu #(
         wordsLimitedByLength > wordsTo128Boundary ?
         wordsTo128Boundary : wordsLimitedByLength;
 
-    assign gpu_cmd_wr = 1'b1;
-    // 纯色填充不需要 FIFO：每个写 beat 都直接重复输出同一个 colorPhy。
+    assign gpu_req_write = 1'b1;
+    assign gpu_req_flags = 16'd0;
+    assign gpu_w_valid = gpuState == G_DATA;
     assign gpu_w_data = colorPhy;
     assign gpu_w_mask = 2'b00;
+    assign gpu_w_last = beatsRemaining == 7'd1;
+    // ready 经本地寄存再送 Dispatcher，切断 GPU 状态位的高扇出反向路径。
+    assign gpu_rsp_ready = gpuRspReadyReg;
 
     always @(posedge phy_clk) begin
         phyResetPipe <= {phyResetPipe[1:0], reset_n};
@@ -183,6 +213,7 @@ module rectangleGpu #(
         jobHeightSyncPhy <= jobHeightMetaPhy;
         jobColorMetaPhy <= jobColor;
         jobColorSyncPhy <= jobColorMetaPhy;
+        gpuRspReadyReg <= gpuState == G_WAIT_RSP;
 
         if (!phyResetPipe[2]) begin
             reqMetaPhy     <= 1'b0;
@@ -201,9 +232,10 @@ module rectangleGpu #(
             doneTogglePhy  <= 1'b0;
             gpuState       <= G_IDLE;
             gpu_job_busy   <= 1'b0;
-            gpu_cmd_valid  <= 1'b0;
-            gpu_cmd_addr   <= 22'd0;
-            gpu_cmd_words  <= 7'd1;
+            gpu_req_valid  <= 1'b0;
+            gpu_req_tag    <= 16'd0;
+            gpu_req_addr   <= 22'd0;
+            gpu_req_length <= 8'd2;
             rowStart       <= 22'd0;
             currentAddr    <= 22'd0;
             rowWords       <= 10'd0;
@@ -220,10 +252,20 @@ module rectangleGpu #(
             heightNeedsClip <= 1'b0;
             remainingWords <= 10'd0;
             nextAddr       <= 22'd0;
+            burstWords     <= 7'd1;
+            beatsRemaining <= 7'd0;
+            nextTagPhy     <= 16'd0;
+            rspWritePhy    <= 1'b0;
+            rspTagPhy      <= 16'd0;
+            rspStatusPhy   <= 8'd0;
+            rspErrorPhy    <= 1'b0;
+            lengthLimitPhy <= 7'd1;
+            boundaryLimitPhy <= 7'd1;
+            gpuRspReadyReg   <= 1'b0;
         end else begin
             case (gpuState)
                 G_IDLE: begin
-                    gpu_cmd_valid <= 1'b0;
+                    gpu_req_valid <= 1'b0;
                     // requestToggle 翻转表示 CPU 提交了一条新命令。
                     if (reqSyncPhy != reqSeenPhy) begin
                         reqSeenPhy <= reqSyncPhy;
@@ -275,44 +317,104 @@ module rectangleGpu #(
                 end
 
                 G_PREP: begin
-                    // 生成下一笔 1..64 像素、且不跨 128 字节边界的写突发。
-                    gpu_cmd_addr  <= currentAddr;
-                    gpu_cmd_words <= nextBurstWords;
-                    gpu_cmd_valid <= 1'b1;
-                    gpuState      <= G_ISSUE;
+                    // 先分别寄存“剩余长度”和“到128字节边界”两个上限；下一
+                    // 拍才做二选一，避免10位比较、减法和请求寄存器串成一拍。
+                    lengthLimitPhy <= wordsLimitedByLength;
+                    boundaryLimitPhy <= wordsTo128Boundary;
+                    gpuState <= G_SPLIT;
                 end
 
-                G_ISSUE: begin
-                    // switcher 接收命令后才推进剩余长度和下一地址。
-                    if (gpu_cmd_valid && gpu_cmd_ready) begin
+                G_SPLIT: begin
+                    burstWords <= lengthLimitPhy > boundaryLimitPhy ?
+                                  boundaryLimitPhy : lengthLimitPhy;
+                    gpuState <= G_FORM_REQ;
+                end
+
+                G_FORM_REQ: begin
+                    gpu_req_addr <= currentAddr;
+                    gpu_req_length <= {burstWords, 1'b0};
+                    gpu_req_tag <= nextTagPhy;
+                    gpu_req_valid <= 1'b1;
+                    gpuState <= G_REQUEST;
+                end
+
+                G_REQUEST: begin
+                    if (gpu_req_valid && gpu_req_ready) begin
                         remainingWords <= wordsLeft -
-                                          {3'd0, gpu_cmd_words};
+                                          {3'd0, burstWords};
                         nextAddr <= currentAddr +
-                                    {14'd0, gpu_cmd_words, 1'b0};
-                        gpu_cmd_valid <= 1'b0;
-                        gpuState <= G_WAIT;
+                                    {14'd0, burstWords, 1'b0};
+                        gpu_req_valid <= 1'b0;
+                        beatsRemaining <= burstWords;
+                        gpuState <= G_DATA;
                     end
                 end
 
-                G_WAIT: begin
-                    // 一笔物理突发真正结束后，继续本行、下一行或结束作业。
-                    if (gpu_done) begin
-                        if (remainingWords != 10'd0) begin
-                            currentAddr <= nextAddr;
-                            wordsLeft <= remainingWords;
-                            gpuState <= G_PREP;
-                        end else if (rowsLeft > 9'd1) begin
-                            rowStart <= rowStart + STRIDE_BYTES_U22;
-                            currentAddr <= rowStart + STRIDE_BYTES_U22;
-                            wordsLeft <= rowWords;
-                            rowsLeft <= rowsLeft - 9'd1;
-                            gpuState <= G_PREP;
-                        end else begin
+                G_DATA: begin
+                    // 进入本状态后 gpu_w_valid 按定义恒为 1，只需看入口的
+                    // ready。若把 valid 再并回来，综合器会形成
+                    // gpuState -> Ingress -> gpuState 的长组合自反馈路径。
+                    if (gpu_w_ready) begin
+                        if (beatsRemaining == 7'd1)
+                            gpuState <= G_WAIT_SUBMIT;
+                        else
+                            beatsRemaining <= beatsRemaining - 7'd1;
+                    end
+                end
+
+                G_WAIT_SUBMIT: begin
+                    if (gpu_submit_error) begin
+                        doneTogglePhy <= ~doneTogglePhy;
+                        gpu_job_busy <= 1'b0;
+                        gpuState <= G_IDLE;
+                    end else if (gpu_submit_done) begin
+                        gpuState <= G_WAIT_RSP;
+                    end
+                end
+
+                G_WAIT_RSP: begin
+                    // 先把跨模块响应收进本地寄存器；下一拍再更新地址/行计数，
+                    // 避免 Dispatcher 输出直接控制 GPU 大量寄存器的 CE/D 输入。
+                    if (gpu_rsp_valid && gpu_rsp_ready) begin
+                        rspWritePhy <= gpu_rsp_write;
+                        rspTagPhy <= gpu_rsp_tag;
+                        rspStatusPhy <= gpu_rsp_status;
+                        gpuState <= G_CHECK_RSP;
+                    end
+                end
+
+                G_CHECK_RSP: begin
+                    // 宽 tag 比较的结果再寄存一拍，不能直接扇出到地址、行计数
+                    // 等一大片寄存器的时钟使能。
+                    rspErrorPhy <= !rspWritePhy ||
+                                   rspTagPhy != gpu_req_tag ||
+                                   rspStatusPhy != 8'd0;
+                    gpuState <= G_ADVANCE;
+                end
+
+                G_ADVANCE: begin
+                        if (rspErrorPhy) begin
                             doneTogglePhy <= ~doneTogglePhy;
                             gpu_job_busy <= 1'b0;
                             gpuState <= G_IDLE;
+                        end else begin
+                            nextTagPhy <= nextTagPhy + 16'd1;
+                            if (remainingWords != 10'd0) begin
+                                currentAddr <= nextAddr;
+                                wordsLeft <= remainingWords;
+                                gpuState <= G_PREP;
+                            end else if (rowsLeft > 9'd1) begin
+                                rowStart <= rowStart + STRIDE_BYTES_U22;
+                                currentAddr <= rowStart + STRIDE_BYTES_U22;
+                                wordsLeft <= rowWords;
+                                rowsLeft <= rowsLeft - 9'd1;
+                                gpuState <= G_PREP;
+                            end else begin
+                                doneTogglePhy <= ~doneTogglePhy;
+                                gpu_job_busy <= 1'b0;
+                                gpuState <= G_IDLE;
+                            end
                         end
-                    end
                 end
 
                 default: begin
@@ -323,8 +425,6 @@ module rectangleGpu #(
         end
     end
 
-    // 写数据是常量，不需要用 w_take 推进 FIFO/数据指针。
-    wire unusedWtake = gpu_w_take;
 endmodule
 
 `default_nettype wire

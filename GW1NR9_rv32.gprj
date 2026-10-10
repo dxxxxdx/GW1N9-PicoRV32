@@ -13,10 +13,18 @@
         <File path="rv32/busMember/busManager.v" type="file.verilog" enable="1"/>
         <File path="rv32/busMember/rv32RegisterRam.v" type="file.verilog" enable="1"/>
         <File path="rv32/busMember/uartProgramMemory.v" type="file.verilog" enable="1"/>
-        <File path="rv32/busMember/psramPhy.v" type="file.verilog" enable="1"/>
-        <File path="rv32/busMember/psramSwitcher.v" type="file.verilog" enable="1"/>
-        <File path="rv32/busMember/psramController.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramPhy.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramSwitcher.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramCpuMMIO.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramRequestIngress.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramTxRing.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramTransactionEngine.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramRxRing.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramResponseDispatcher.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramBackFabric.v" type="file.verilog" enable="1"/>
+        <File path="rv32/PSRAM/psramSubsystem.v" type="file.verilog" enable="1"/>
         <File path="rv32/GPU/rectangleGpu.v" type="file.verilog" enable="1"/>
+        <File path="rv32/GPU/gpuFontMemory.v" type="file.verilog" enable="1"/>
         <File path="rv32/HDMI/hdmiClock.v" type="file.verilog" enable="1"/>
         <File path="rv32/HDMI/hdmiTmdsEncoder.v" type="file.verilog" enable="1"/>
         <File path="rv32/HDMI/psramHdmiReader.v" type="file.verilog" enable="1"/>

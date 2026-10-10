@@ -14,7 +14,7 @@
  *
  * +0x00 MAGIC  R   页面/版本魔数 0x53575031，即 ASCII "SWP1"。
  * +0x04 STATUS R   [31:16] 已完成交换计数，达到 65536 后回绕
- *                  位 3  当前送给 HDMI 的交换请求电平
+ *                  位 3  BACK已排空、当前送给HDMI的交换武装电平
  *                  位 2  当前作为 BACK 的物理 die 编号
  *                  位 1  当前作为 FRONT 的物理 die 编号
  *                  位 0  有交换请求正在等待执行
@@ -37,7 +37,7 @@
 #define SWAP_STATUS_PENDING        (1u << 0) /* 请求已接收但尚未完成 */
 #define SWAP_STATUS_FRONT_DIE      (1u << 1) /* 0 = die0, 1 = die1 */
 #define SWAP_STATUS_BACK_DIE       (1u << 2) /* 0 = die0, 1 = die1 */
-#define SWAP_STATUS_HDMI_REQUEST   (1u << 3) /* 送给 HDMI 的同一等待请求 */
+#define SWAP_STATUS_HDMI_REQUEST   (1u << 3) /* 已武装，HDMI将在本帧末停住 */
 #define SWAP_STATUS_COUNT_SHIFT    16u
 
 /* SWAP_CONTROLLER_CTRL_REG 写入位定义。 */
@@ -54,9 +54,9 @@ uint32_t SwapController_GetFrontDie(void);
 uint32_t SwapController_GetCount(void);
 
 /*
- * 提交一次交换请求并立即返回。真正的 HDMI 帧边界到来后，硬件暂停接收新的 CPU
- * 和 HDMI 事务，但允许已经开始的 GPU 作业继续发完后续突发。GPU 作业结束且两颗
- * die 上已接收的事务全部排空后，才会原子交换 FRONT/BACK 角色。
+ * 提交一次交换请求并立即返回。GPU作业仍忙时，硬件继续接收它的后续突发，HDMI
+ * 也继续刷新旧FRONT；GPU结束后封住新的BACK请求并排空事务环。随后HDMI在下一
+ * 个完整帧边界停住，等两颗die都空闲后原子交换FRONT/BACK角色。
  */
 void SwapController_Request(void);
 

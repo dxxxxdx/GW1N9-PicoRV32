@@ -163,7 +163,11 @@ class UartLoaderGui:
         self.active = False
 
         project_dir = Path(__file__).resolve().parent.parent
-        default_image = project_dir / "firmware" / "hi.bin"
+        # 优先选当前工程刚编译出的镜像，避免调试时误把历史示例
+        # firmware/hi.bin 再次下载到板上。
+        built_image = project_dir / "build" / "helloworld.bin"
+        fallback_image = project_dir / "firmware" / "hi.bin"
+        default_image = built_image if built_image.is_file() else fallback_image
 
         root.title("RV32 UART 程序下载器")
         root.minsize(680, 480)

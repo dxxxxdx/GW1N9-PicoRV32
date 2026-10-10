@@ -1,6 +1,8 @@
 #include "HDMI_PSRAM.h"
 #include "SwapController.h"
 #include "GPU.h"
+#include "GPU_Font.h"
+#include "PSRAM_Queue.h"
 #include "UART.h"
 #include "IRQ.h"
 
@@ -14,8 +16,9 @@
 #define COLOR_BACKGROUND    0x0841u
 #define COLOR_PANEL         0x8410u
 #define COLOR_SQUARE        0x07e0u
+#define QUEUE_PROBE_OFFSET  0x003f0000u
 
-_Static_assert(HDMI_FRAME_BYTES <= HDMI_PSRAM_SIZE,
+_Static_assert(HDMI_FRAME_BYTES <= PSRAM_QUEUE_BACK_BYTES,
                "RGB565 framebuffer exceeds one physical PSRAM die");
 
 static void print_result(const char *name, uint32_t got, uint32_t want)
@@ -28,9 +31,91 @@ static void print_result(const char *name, uint32_t got, uint32_t want)
     UART_CStr(got == want ? "  OK\r\n" : "  FAIL\r\n");
 }
 
+static void print_named_hex(const char *name, uint32_t value)
+{
+    UART_CStr(name);
+    UART_CStr("0x");
+    UART_Hex32(value);
+    UART_CStr("\r\n");
+}
+
+/*
+ * 直接从两个物理PHY读取CR0，不经过请求环和Switcher。恢复由RWDS确认返回
+ * 起点后不再扫描虚构的整拍tap；每颗die只做一次确定性回读。
+ */
+static int report_cr0_reads(void)
+{
+    uint32_t die0 = HDMI_PSRAM_ReadCR0(0u);
+    uint32_t die1;
+
+    print_result("CR0 die0", die0, 0x9fecu);
+    print_named_hex("  RWDS trace hi=", HDMI_PSRAM_RWDS_HI_REG);
+    print_named_hex("  RWDS trace lo=", HDMI_PSRAM_RWDS_LO_REG);
+    die1 = HDMI_PSRAM_ReadCR0(1u);
+    print_result("CR0 die1", die1, 0x9fecu);
+    print_named_hex("  RWDS trace hi=", HDMI_PSRAM_RWDS_HI_REG);
+    print_named_hex("  RWDS trace lo=", HDMI_PSRAM_RWDS_LO_REG);
+    return die0 == 0x9fecu && die1 == 0x9fecu;
+}
+
+/*
+ * 先把CPU邮箱、TX/RX环和物理BACK通路单独跑通。矩形测试失败时，这一行能
+ * 区分“GPU写坏了”和“CPU读回链本身就坏了”，也会把非零完成状态保留下来。
+ */
+static uint32_t test_cpu_queue_path(void)
+{
+    const uint32_t expected = 0x89abcdefu;
+    uint32_t writeStatus;
+    uint32_t readStatus;
+    uint32_t value = 0u;
+    uint32_t failure = 0u;
+
+    writeStatus = PSRAM_Queue_Write32(QUEUE_PROBE_OFFSET, expected, 0x0fu);
+    readStatus = PSRAM_Queue_Read32(QUEUE_PROBE_OFFSET, &value);
+    if (writeStatus != PSRAM_QUEUE_OK)
+        failure |= 1u << 0;
+    if (readStatus != PSRAM_QUEUE_OK)
+        failure |= 1u << 1;
+    if (value != expected)
+        failure |= 1u << 2;
+
+    UART_CStr("CPU queue probe: writeStatus=0x");
+    UART_Hex32(writeStatus);
+    UART_CStr(" readStatus=0x");
+    UART_Hex32(readStatus);
+    UART_CStr(" data=0x");
+    UART_Hex32(value);
+    UART_CStr("\r\n");
+    print_named_hex("  queue STATUS=", PSRAM_QUEUE_STATUS_REG);
+    print_named_hex("  queue LEVELS=", PSRAM_QUEUE_LEVELS_REG);
+    return failure;
+}
+
+static int check_frame_word(const char *name, uint32_t wordIndex,
+                            uint32_t expected)
+{
+    uint32_t value = 0u;
+    uint32_t status = PSRAM_Queue_Read32(wordIndex * 4u, &value);
+
+    if (status == PSRAM_QUEUE_OK && value == expected)
+        return 1;
+
+    UART_CStr("  ");
+    UART_CStr(name);
+    UART_CStr(" index=0x");
+    UART_Hex32(wordIndex);
+    UART_CStr(" status=0x");
+    UART_Hex32(status);
+    UART_CStr(" got=0x");
+    UART_Hex32(value);
+    UART_CStr(" want=0x");
+    UART_Hex32(expected);
+    UART_CStr("\r\n");
+    return 0;
+}
+
 static uint32_t test_rectangle_gpu(void)
 {
-    volatile uint32_t *frame = HDMI_PSRAM_U32;
     const uint32_t framePixels = HDMI_WIDTH * HDMI_HEIGHT;
     const uint32_t firstRow = 3u * HDMI_WIDTH;
     const uint32_t lastRow = (HDMI_HEIGHT - 1u) * HDMI_WIDTH;
@@ -44,41 +129,64 @@ static uint32_t test_rectangle_gpu(void)
     uint32_t completedBefore = GPU_GetCompletionCount();
     uint32_t failureMask = 0u;
 
-    // CPU-side PSRAM accesses deliberately use only aligned lw/sw.  The GPU
-    // still works in RGB565 pixels; each CPU word below observes two pixels.
+#define WRITE_FRAME_WORD(index, data) \
+    PSRAM_Queue_Write32((index) * 4u, (data), 0x0fu)
+
+    // CPU不再直接寻址PSRAM；这些检查通过单事务邮箱发出。
+    // 每个32位字仍然对应两个相邻RGB565像素。
     // From x=10, 130 pixels become 54 + 64 + 12 word bursts so that no
     // transaction crosses a physical 128-byte group boundary.
-    frame[(firstRow + 8u) / 2u] = guardPair;
-    frame[(firstRow + 140u) / 2u] = guardPair;
+    if (WRITE_FRAME_WORD((firstRow + 8u) / 2u, guardPair) !=
+            PSRAM_QUEUE_OK ||
+        WRITE_FRAME_WORD((firstRow + 140u) / 2u, guardPair) !=
+            PSRAM_QUEUE_OK)
+        failureMask |= 1u << 4;
     GPU_FillRectangle(10u, 3u, 130u, 2u, burstColor);
-    if (frame[(firstRow + 10u) / 2u] != burstPair ||
-        frame[(firstRow + 72u) / 2u] != burstPair ||
-        frame[(firstRow + 74u) / 2u] != burstPair ||
-        frame[(firstRow + 138u) / 2u] != burstPair ||
-        frame[(firstRow + HDMI_WIDTH + 10u) / 2u] != burstPair ||
-        frame[(firstRow + HDMI_WIDTH + 138u) / 2u] != burstPair ||
-        frame[(firstRow + 8u) / 2u] != guardPair ||
-        frame[(firstRow + 140u) / 2u] != guardPair)
+    if (!check_frame_word("rect row0 begin", (firstRow + 10u) / 2u,
+                          burstPair) |
+        !check_frame_word("rect burst edge0", (firstRow + 72u) / 2u,
+                          burstPair) |
+        !check_frame_word("rect burst edge1", (firstRow + 74u) / 2u,
+                          burstPair) |
+        !check_frame_word("rect row0 end", (firstRow + 138u) / 2u,
+                          burstPair) |
+        !check_frame_word("rect row1 begin",
+                          (firstRow + HDMI_WIDTH + 10u) / 2u, burstPair) |
+        !check_frame_word("rect row1 end",
+                          (firstRow + HDMI_WIDTH + 138u) / 2u, burstPair) |
+        !check_frame_word("rect guard left", (firstRow + 8u) / 2u,
+                          guardPair) |
+        !check_frame_word("rect guard right", (firstRow + 140u) / 2u,
+                          guardPair))
         failureMask |= 1u << 0;
 
     // Only x=638..639 on the final row may survive this clipping operation.
-    frame[(lastRow + 636u) / 2u] = guardPair;
-    frame[(framePixels + 638u) / 2u] = guardPair;
+    if (WRITE_FRAME_WORD((lastRow + 636u) / 2u, guardPair) !=
+            PSRAM_QUEUE_OK ||
+        WRITE_FRAME_WORD((framePixels + 638u) / 2u, guardPair) !=
+            PSRAM_QUEUE_OK)
+        failureMask |= 1u << 4;
     GPU_FillRectangle(638u, 479u, 10u, 3u, clippedColor);
-    if (frame[(lastRow + 636u) / 2u] != guardPair ||
-        frame[(lastRow + 638u) / 2u] != clippedPair ||
-        frame[(framePixels + 638u) / 2u] != guardPair)
+    if (!check_frame_word("clip guard left", (lastRow + 636u) / 2u,
+                          guardPair) |
+        !check_frame_word("clip pixels", (lastRow + 638u) / 2u,
+                          clippedPair) |
+        !check_frame_word("clip guard after", (framePixels + 638u) / 2u,
+                          guardPair))
         failureMask |= 1u << 1;
 
     // Empty commands must complete without issuing a PSRAM write.
-    frame[0] = guardPair;
+    if (WRITE_FRAME_WORD(0u, guardPair) != PSRAM_QUEUE_OK)
+        failureMask |= 1u << 4;
     GPU_FillRectangle(0u, 0u, 0u, 10u, 0xffffu);
-    if (frame[0] != guardPair)
+    if (!check_frame_word("empty command guard", 0u, guardPair))
         failureMask |= 1u << 2;
 
     if (((GPU_GetCompletionCount() - completedBefore) & 0xffffu) != 3u)
         failureMask |= 1u << 3;
     return failureMask;
+
+#undef WRITE_FRAME_WORD
 }
 
 // First-quadrant samples for a 180 x 140 ellipse, in 5.625-degree steps.
@@ -160,6 +268,11 @@ static void animate_gpu_square(void)
 
         if (!SwapController_SwapAtHDMIFrame(SWAP_TIMEOUT)) {
             UART_CStr("GPU animation swap timeout\r\n");
+            print_named_hex("  SWAP STATUS=", SWAP_CONTROLLER_STATUS_REG);
+            print_named_hex("  HPS STATUS=", HDMI_PSRAM_STATUS_REG);
+            print_named_hex("  GPU STATUS=", GPU_STATUS_REG);
+            print_named_hex("  QUEUE STATUS=", PSRAM_QUEUE_STATUS_REG);
+            print_named_hex("  QUEUE LEVELS=", PSRAM_QUEUE_LEVELS_REG);
             return;
         }
         phase = (phase + 1u) & (ORBIT_PHASES - 1u);
@@ -177,9 +290,18 @@ int main(void)
     UART_CStr("PHY: 80 MHz / 128-byte bursts / GPU writes logical back die\r\n");
 
     print_result("HPS magic", HDMI_PSRAM_MAGIC_REG, HDMI_PSRAM_MAGIC_EXPECTED);
+    print_result("RWDS trace ID", HDMI_PSRAM_TRACE_ID_REG,
+                 HDMI_PSRAM_TRACE_ID_EXPECTED);
+    if (HDMI_PSRAM_TRACE_ID_REG != HDMI_PSRAM_TRACE_ID_EXPECTED) {
+        UART_CStr("trace bitstream mismatch; stopping before PSRAM test\r\n");
+        for (;;) {}
+    }
     print_result("SWAP magic", SWAP_CONTROLLER_MAGIC_REG,
                  SWAP_CONTROLLER_MAGIC_EXPECTED);
     print_result("GPU magic", GPU_MAGIC_REG, GPU_MAGIC_EXPECTED);
+    print_result("QUEUE magic", PSRAM_QUEUE_MAGIC_REG,
+                 PSRAM_QUEUE_MAGIC_EXPECTED);
+    print_result("FONT magic", GPU_FONT_MAGIC_REG, GPU_FONT_MAGIC_EXPECTED);
 
     status = HDMI_PSRAM_STATUS_REG;
     UART_CStr("STATUS = 0x");
@@ -196,12 +318,18 @@ int main(void)
     UART_UInt(SwapController_GetBackDie());
     UART_CStr("\r\n");
 
+    if (!report_cr0_reads()) {
+        UART_CStr("CR0 read failed; stopping before framebuffer writes\r\n");
+        for (;;) {}
+    }
+
     UART_CStr("render both 640x480 RGB565 framebuffers...\r\n");
     if (!SwapController_SelectBackBeforeHDMI(0u, SWAP_TIMEOUT)) {
         UART_CStr("HDMI init failed: cannot select die0\r\n");
         for (;;) {}
     }
     UART_CStr("rectangle GPU readback test on die0...\r\n");
+    print_result("CPU queue probe failure mask", test_cpu_queue_path(), 0u);
     print_result("GPU rectangle failure mask", test_rectangle_gpu(), 0u);
     draw_gpu_scene(0u);
     if (!SwapController_SelectBackBeforeHDMI(1u, SWAP_TIMEOUT)) {

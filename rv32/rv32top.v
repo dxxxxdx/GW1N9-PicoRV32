@@ -9,7 +9,7 @@
 //   - irq_n 按键经消抖后产生一个时钟周期的脉冲，接到 PicoRV32 的 irq bit 3
 //     （hostutil 里的 IRQ_CH0），固件侧由 IRQ_Ch0_Handler() 处理；
 //   - 50MHz 晶振经 rPLL 产生 CPU 40MHz、PSRAM PHY 80MHz；
-//   - PSRAM 4 MiB 逻辑后台窗口 0x0200_0000~0x023f_ffff；
+//   - CPU 通过 0x0300_2000 事务页访问逻辑 BACK，不再直接映射4 MiB窗口；
 //   - 两个物理 die 由 front/back switcher 管理，MMIO 在帧边界请求交换；
 //   - HDMI/PSRAM、换帧和矩形 GPU 分别使用独立的 4 KiB MMIO 页；
 //   - 不实例化 SPI Flash。
@@ -54,13 +54,15 @@ module rv32top #(
     wire       psramClk;
     wire       psramClkP;
     wire       pllLock;
+    wire [3:0] psramCkPhase;
 
     Gowin_rPLL sysPll (
         .clkout  (psramClk),
         .clkoutp (psramClkP),
         .clkoutd (sysClk),
         .lock    (pllLock),
-        .clkin   (clock50MHz)
+        .clkin   (clock50MHz),
+        .psda    (psramCkPhase)
     );
 
     // Tang Nano reference HDMI mode: 126.6667 MHz serializer clock and
@@ -290,13 +292,21 @@ module rv32top #(
     wire [3:0] mmio_wstrb;
     wire [31:0] mmio_rdata;
 
-    wire psram_valid;
-    wire psram_instr;
-    wire psram_ready;
-    wire [31:0] psram_addr;
-    wire [31:0] psram_wdata;
-    wire [3:0] psram_wstrb;
-    wire [31:0] psram_rdata;
+    wire psramtx_valid;
+    wire psramtx_instr;
+    wire psramtx_ready;
+    wire [31:0] psramtx_addr;
+    wire [31:0] psramtx_wdata;
+    wire [3:0] psramtx_wstrb;
+    wire [31:0] psramtx_rdata;
+
+    wire font_valid;
+    wire font_instr;
+    wire font_ready;
+    wire [31:0] font_addr;
+    wire [31:0] font_wdata;
+    wire [3:0] font_wstrb;
+    wire [31:0] font_rdata;
 
     wire psramcfg_valid;
     wire psramcfg_instr;
@@ -325,6 +335,7 @@ module rv32top #(
     wire unmapped_valid;
 
     busManager router (
+        .clk(sysClk), .reset_n(cpuReset_n),
         .mem_valid(cpu_mem_valid), .mem_instr(cpu_mem_instr),
         .mem_ready(cpu_mem_ready), .mem_addr(cpu_mem_addr),
         .mem_wdata(cpu_mem_wdata), .mem_wstrb(cpu_mem_wstrb),
@@ -345,11 +356,6 @@ module rv32top #(
         .mmio_wdata(mmio_wdata), .mmio_wstrb(mmio_wstrb),
         .mmio_rdata(mmio_rdata),
 
-        .psram_valid(psram_valid), .psram_instr(psram_instr),
-        .psram_ready(psram_ready), .psram_addr(psram_addr),
-        .psram_wdata(psram_wdata), .psram_wstrb(psram_wstrb),
-        .psram_rdata(psram_rdata),
-
         .psramcfg_valid(psramcfg_valid), .psramcfg_instr(psramcfg_instr),
         .psramcfg_ready(psramcfg_ready), .psramcfg_addr(psramcfg_addr),
         .psramcfg_wdata(psramcfg_wdata), .psramcfg_wstrb(psramcfg_wstrb),
@@ -359,6 +365,16 @@ module rv32top #(
         .swapcfg_ready(swapcfg_ready), .swapcfg_addr(swapcfg_addr),
         .swapcfg_wdata(swapcfg_wdata), .swapcfg_wstrb(swapcfg_wstrb),
         .swapcfg_rdata(swapcfg_rdata),
+
+        .psramtx_valid(psramtx_valid), .psramtx_instr(psramtx_instr),
+        .psramtx_ready(psramtx_ready), .psramtx_addr(psramtx_addr),
+        .psramtx_wdata(psramtx_wdata), .psramtx_wstrb(psramtx_wstrb),
+        .psramtx_rdata(psramtx_rdata),
+
+        .font_valid(font_valid), .font_instr(font_instr),
+        .font_ready(font_ready), .font_addr(font_addr),
+        .font_wdata(font_wdata), .font_wstrb(font_wstrb),
+        .font_rdata(font_rdata),
 
         .gpucfg_valid(gpucfg_valid), .gpucfg_instr(gpucfg_instr),
         .gpucfg_ready(gpucfg_ready), .gpucfg_addr(gpucfg_addr),
@@ -399,19 +415,24 @@ module rv32top #(
     // 内嵌 PSRAM
     // ---------------------------------------------------------------------
     // Rectangle GPU shares logical back with the CPU; HDMI owns logical front.
-    wire gpuCmdValid;
+    wire gpuReqValid;
     wire gpuJobBusy;
-    wire gpuCmdWrite;
-    wire [21:0] gpuCmdAddr;
-    wire [6:0] gpuCmdWords;
+    wire gpuReqWrite;
+    wire [15:0] gpuReqTag;
+    wire [21:0] gpuReqAddr;
+    wire [7:0] gpuReqLength;
+    wire [15:0] gpuReqFlags;
+    wire gpuWvalid;
     wire [15:0] gpuWriteData;
     wire [1:0] gpuWriteMask;
-    wire gpuPsramReady;
-    wire gpuPsramWtake;
-    wire [15:0] gpuPsramRdata;
-    wire gpuPsramRvalid;
-    wire gpuPsramRlast;
-    wire gpuPsramDone;
+    wire gpuWlast;
+    wire gpuReqReady, gpuWready;
+    wire gpuSubmitDone, gpuSubmitError;
+    wire gpuRspValid, gpuRspReady, gpuRspWrite;
+    wire [15:0] gpuRspTag;
+    wire [7:0] gpuRspStatus, gpuRspLength;
+    wire gpuReadValid, gpuReadLast;
+    wire [15:0] gpuReadData;
     wire hdmiPsramReady;
     wire [15:0] hdmiPsramRdata;
     wire hdmiPsramRvalid;
@@ -434,11 +455,36 @@ module rv32top #(
         .mmio_addr(gpucfg_addr[11:0]), .mmio_wdata(gpucfg_wdata),
         .mmio_wstrb(gpucfg_wstrb), .mmio_rdata(gpucfg_rdata),
         .gpu_job_busy(gpuJobBusy),
-        .gpu_cmd_valid(gpuCmdValid), .gpu_cmd_ready(gpuPsramReady),
-        .gpu_cmd_wr(gpuCmdWrite), .gpu_cmd_addr(gpuCmdAddr),
-        .gpu_cmd_words(gpuCmdWords), .gpu_w_data(gpuWriteData),
-        .gpu_w_mask(gpuWriteMask), .gpu_w_take(gpuPsramWtake),
-        .gpu_done(gpuPsramDone)
+        .gpu_req_valid(gpuReqValid), .gpu_req_ready(gpuReqReady),
+        .gpu_req_write(gpuReqWrite), .gpu_req_tag(gpuReqTag),
+        .gpu_req_addr(gpuReqAddr), .gpu_req_length(gpuReqLength),
+        .gpu_req_flags(gpuReqFlags), .gpu_w_valid(gpuWvalid),
+        .gpu_w_ready(gpuWready), .gpu_w_data(gpuWriteData),
+        .gpu_w_mask(gpuWriteMask), .gpu_w_last(gpuWlast),
+        .gpu_submit_done(gpuSubmitDone),
+        .gpu_submit_error(gpuSubmitError),
+        .gpu_rsp_valid(gpuRspValid), .gpu_rsp_ready(gpuRspReady),
+        .gpu_rsp_write(gpuRspWrite), .gpu_rsp_tag(gpuRspTag),
+        .gpu_rsp_status(gpuRspStatus)
+    );
+
+    // 字库已经独立占用一块BSRAM；当前矩形GPU尚未使用字模/scratch，GPU读写
+    // 端口先保持空闲，后续字符/颜色变换GPU可以直接接入。
+    wire fontGpuDataValid;
+    wire [15:0] fontGpuData;
+    wire fontCpuWriteBusy;
+    gpuFontMemory fontMemory (
+        .clk(sysClk), .phy_clk(psramClk), .reset_n(cpuReset_n),
+        .mmio_valid(font_valid), .mmio_ready(font_ready),
+        .mmio_addr(font_addr[11:0]), .mmio_wdata(font_wdata),
+        .mmio_wstrb(font_wstrb), .mmio_rdata(font_rdata),
+        .gpu_read_valid(1'b0), .gpu_read_ready(),
+        .gpu_read_word_addr(10'd0), .gpu_read_data(fontGpuData),
+        .gpu_read_data_valid(fontGpuDataValid),
+        .gpu_write_valid(1'b0), .gpu_write_ready(),
+        .gpu_write_word_addr(10'd0), .gpu_write_data(16'd0),
+        .gpu_write_strobe(2'b00),
+        .cpu_write_busy(fontCpuWriteBusy)
     );
 
     // Each HDMI block synchronizes this request into its own clock domain.
@@ -465,16 +511,20 @@ module rv32top #(
         .tmds_d_n(tmds_d_n), .tmds_d_p(tmds_d_p)
     );
 
-    psramController #(
+    psramSubsystem #(
         .PHY_FREQ_HZ(PSRAM_CLK_HZ),
         .LATENCY(3)
     ) psram (
         .clk(sysClk), .phy_clk(psramClk), .clk_p(psramClkP),
         .reset_n(cpuReset_n),
+        .ck_phase(psramCkPhase),
 
-        .mem_valid(psram_valid), .mem_ready(psram_ready),
-        .mem_addr(psram_addr), .mem_wdata(psram_wdata),
-        .mem_wstrb(psram_wstrb), .mem_rdata(psram_rdata),
+        .transaction_valid(psramtx_valid),
+        .transaction_ready(psramtx_ready),
+        .transaction_addr(psramtx_addr[11:0]),
+        .transaction_wdata(psramtx_wdata),
+        .transaction_wstrb(psramtx_wstrb),
+        .transaction_rdata(psramtx_rdata),
 
         .cfg_valid(psramcfg_valid), .cfg_ready(psramcfg_ready),
         .cfg_addr(psramcfg_addr[11:0]), .cfg_wdata(psramcfg_wdata),
@@ -484,14 +534,20 @@ module rv32top #(
         .swapcfg_addr(swapcfg_addr[11:0]), .swapcfg_wdata(swapcfg_wdata),
         .swapcfg_wstrb(swapcfg_wstrb), .swapcfg_rdata(swapcfg_rdata),
 
-        .gpu_cmd_valid(gpuCmdValid), .gpu_cmd_ready(gpuPsramReady),
         .gpu_job_busy(gpuJobBusy),
-        .gpu_cmd_wr(gpuCmdWrite), .gpu_cmd_addr(gpuCmdAddr),
-        .gpu_cmd_words(gpuCmdWords),
-        .gpu_w_data(gpuWriteData), .gpu_w_mask(gpuWriteMask),
-        .gpu_w_take(gpuPsramWtake), .gpu_r_data(gpuPsramRdata),
-        .gpu_r_valid(gpuPsramRvalid), .gpu_r_last(gpuPsramRlast),
-        .gpu_done(gpuPsramDone),
+        .gpu_req_valid(gpuReqValid), .gpu_req_ready(gpuReqReady),
+        .gpu_req_write(gpuReqWrite), .gpu_req_tag(gpuReqTag),
+        .gpu_req_addr(gpuReqAddr), .gpu_req_length(gpuReqLength),
+        .gpu_req_flags(gpuReqFlags), .gpu_w_valid(gpuWvalid),
+        .gpu_w_ready(gpuWready), .gpu_w_data(gpuWriteData),
+        .gpu_w_mask(gpuWriteMask), .gpu_w_last(gpuWlast),
+        .gpu_submit_done(gpuSubmitDone),
+        .gpu_submit_error(gpuSubmitError),
+        .gpu_rsp_valid(gpuRspValid), .gpu_rsp_ready(gpuRspReady),
+        .gpu_rsp_write(gpuRspWrite), .gpu_rsp_tag(gpuRspTag),
+        .gpu_rsp_status(gpuRspStatus), .gpu_rsp_length(gpuRspLength),
+        .gpu_r_valid(gpuReadValid), .gpu_r_ready(1'b1),
+        .gpu_r_data(gpuReadData), .gpu_r_last(gpuReadLast),
 
         .hdmi_cmd_valid(hdmiCmdValid), .hdmi_cmd_ready(hdmiPsramReady),
         .hdmi_cmd_addr(hdmiCmdAddr), .hdmi_cmd_words(hdmiCmdWords),
@@ -511,14 +567,15 @@ module rv32top #(
                             mem_la_wdata, mem_la_wstrb, pcpi_valid, pcpi_insn,
                             pcpi_rs1, pcpi_rs2, eoi, trace_valid, trace_data,
                             flash_instr, flash_wdata, flash_wstrb, sram_instr,
-                            mmio_instr, psram_instr, psramcfg_instr,
-                            swapcfg_instr, gpucfg_instr,
+                            mmio_instr, psramtx_instr, font_instr,
+                            psramcfg_instr, swapcfg_instr, gpucfg_instr,
                             unmapped_valid, uartIdle,
                             unused_resetPressPulse,
                             unused_startDebounced_n,
                             unused_irqDebounced_n,
-                            gpuPsramRdata, gpuPsramRvalid,
-                            gpuPsramRlast, hdmiPsramReady,
+                            gpuRspLength, gpuReadValid, gpuReadData,
+                            gpuReadLast, fontGpuDataValid, fontGpuData,
+                            fontCpuWriteBusy, hdmiPsramReady,
                             hdmiPsramRdata, hdmiPsramRvalid, hdmiPsramRlast,
                             hdmiPsramDone, hdmiUnderflow};
 endmodule

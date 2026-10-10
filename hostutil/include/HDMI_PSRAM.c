@@ -20,3 +20,28 @@ void HDMI_PSRAM_Enable(void)
 {
     HDMI_PSRAM_CTRL_REG = HDMI_PSRAM_ENABLE;
 }
+
+void HDMI_PSRAM_SetTimingTaps(uint32_t writeTap, uint32_t readTap)
+{
+    HDMI_PSRAM_TIMING_REG = ((writeTap & 15u) << 4) | (readTap & 15u);
+}
+
+uint32_t HDMI_PSRAM_GetWriteTap(void)
+{
+    return (HDMI_PSRAM_TIMING_REG >> 4) & 15u;
+}
+
+uint32_t HDMI_PSRAM_GetReadTap(void)
+{
+    return HDMI_PSRAM_TIMING_REG & 15u;
+}
+
+uint32_t HDMI_PSRAM_ReadCR0(uint32_t die)
+{
+    while ((HDMI_PSRAM_CR0_CTRL_REG & 1u) != 0u) {
+    }
+    HDMI_PSRAM_CR0_CTRL_REG = 1u | ((die & 1u) << 1);
+    while ((HDMI_PSRAM_CR0_CTRL_REG & 1u) != 0u) {
+    }
+    return HDMI_PSRAM_CR0_DATA_REG & 0xffffu;
+}

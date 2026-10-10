@@ -10,7 +10,7 @@
 // 也就是说 PLL 出来的时钟本身要吃掉约 1.8ns，PicoRV32 在这颗 C6/I5 上
 // 用 PLL 时 Fmax 只有 ~46MHz，50MHz 收不了。退到 40MHz 留出余量。
 //
-// PSRAM PHY 独立跑 80MHz，并由 psramController 的 toggle handshake 跨域。
+// PSRAM PHY 独立跑 80MHz，CPU/GPU 帧事务由 psramSubsystem 跨域。
 //
 //   fCLKOUT = fCLKIN x (FBDIV_SEL+1) / (IDIV_SEL+1) = 50 x 8 / 5 = 80MHz
 //   fVCO    = fCLKOUT x ODIV_SEL = 80 x 8 = 640MHz       （要求 400~1200MHz）
@@ -30,15 +30,19 @@ module Gowin_rPLL (
     output clkoutp,     // 80MHz固定相位档位5 -> PSRAM CK
     output clkoutd,     // 40MHz -> CPU / 总线
     output lock,
-    input  clkin        // 50MHz 晶振
+    input  clkin,       // 50MHz 晶振
+    input  [3:0] psda   // 上板诊断时扫描PSRAM CK相位
 );
 
 wire clkoutd3_o;
 wire gw_vcc;
 wire gw_gnd;
+wire [3:0] dutyda;
 
 assign gw_vcc = 1'b1;
 assign gw_gnd = 1'b0;
+// 动态模式下DUTYDA是下降沿位置：相对上升沿保持8档即50%占空比。
+assign dutyda = psda + 4'd8;
 
 // 高云专用原语 rPLL：一次产生 PSRAM PHY、PSRAM CK 和 CPU 三路时钟。
 // 移植到其他 FPGA 时应换成目标器件的 PLL/MMCM，并保持以下接口语义：
@@ -58,8 +62,8 @@ rPLL rpll_inst (
     .FBDSEL     ({gw_gnd, gw_gnd, gw_gnd, gw_gnd, gw_gnd, gw_gnd}),
     .IDSEL      ({gw_gnd, gw_gnd, gw_gnd, gw_gnd, gw_gnd, gw_gnd}),
     .ODSEL      ({gw_gnd, gw_gnd, gw_gnd, gw_gnd, gw_gnd, gw_gnd}),
-    .PSDA       ({gw_gnd, gw_gnd, gw_gnd, gw_gnd}),
-    .DUTYDA     ({gw_gnd, gw_gnd, gw_gnd, gw_gnd}),
+    .PSDA       (psda),
+    .DUTYDA     (dutyda),
     .FDLY       ({gw_vcc, gw_vcc, gw_vcc, gw_vcc})
 );
 
@@ -71,8 +75,11 @@ defparam rpll_inst.FBDIV_SEL        = 7;        // FBDIV = 8 -> 50*8/5 = 80MHz
 defparam rpll_inst.DYN_ODIV_SEL     = "false";
 defparam rpll_inst.ODIV_SEL         = 8;        // fVCO = 640MHz
 defparam rpll_inst.PSDA_SEL         = "0101";   // 实测通过窗口2..7的中点5
+// The proven board phase is fixed here.  The legacy psda MMIO input is
+// intentionally ignored by the PLL until a separately validated dynamic
+// phase build exists; reading it back does not imply a hardware phase change.
 defparam rpll_inst.DYN_DA_EN        = "false";
-defparam rpll_inst.DUTYDA_SEL       = "1101";   // PSDA+8，保持50%占空比
+defparam rpll_inst.DUTYDA_SEL       = "1000";   // 静态模式下50%占空比；动态DUTYDA引脚不生效
 defparam rpll_inst.CLKOUT_FT_DIR    = 1'b1;
 defparam rpll_inst.CLKOUTP_FT_DIR   = 1'b1;
 defparam rpll_inst.CLKOUT_DLY_STEP  = 0;
