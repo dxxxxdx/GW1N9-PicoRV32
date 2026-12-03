@@ -104,8 +104,8 @@ HDMI 尚未开启的启动阶段，可以把 `SWAP_REQUEST` 和软件帧结束�
 | `0x0300_0000` | `HPSA` 魔数、CR0直读、RWDS轨迹、初始化/忙状态、HDMI enable |
 | `0x0300_1000` | `SWP1` 魔数、FRONT/BACK、pending、交换计数 |
 | `0x0300_2000` | `PRQ1` CPU 4 字节事务邮箱、TX/RX level、错误状态 |
-| `0x0300_3000` | `FNT1` 2 KiB 字模 BSRAM；CPU 开放前 1792 B，末 256 B 留作 GPU scratch |
-| `0x0300_f000` | `GPU1` 矩形 GPU |
+| `0x0300_3000` | `FNT2` 素材控制页；8 KiB 数据位于 `0x0300_4000..0x0300_5fff` |
+| `0x0300_f000` | `GPU1` 矩形、16×16 图块及 ASCII GPU |
 
 软件接口分别在 `HDMI_PSRAM.h`、`SwapController.h`、`PSRAM_Queue.h`、
 `GPU_Font.h` 和 `GPU.h`。调用示例与 Verilog 模块关系见
@@ -123,9 +123,9 @@ HDMI 尚未开启的启动阶段，可以把 `SWAP_REQUEST` 和软件帧结束�
 
 高云 V1.9.11.03、GW1NR-LV9QN88PC6/I5 的完整布局布线结果：
 
-- 当前占空比修正版（route 2）80 MHz PSRAM 域实际 Fmax：81.811 MHz，内部 setup/hold 负裕量端点 0；
-- 40 MHz CPU 域实际 Fmax：41.782 MHz；
-- BSRAM：21/26，其中 TX/RX 环各一块，HDMI FIFO 一块，字模一块；
+- 2026 年 12 月 3 日图块与 ASCII 扩容版（route 2）80 MHz PSRAM 域实际 Fmax：83.504 MHz，内部 setup/hold 负裕量端点 0；
+- 40 MHz CPU 域实际 Fmax：40.951 MHz；
+- BSRAM：24/26，其中 TX/RX 环各一块，HDMI FIFO 一块，素材四块；CLS 为 3885/4320；
 - `build_fpga.tcl` 使用 timing-driven、timing placement 和 timing route 2。
 
 STA 未约束封装内 PSRAM 的数据/RWDS 输入和 CK/CA 输出板级延迟，因此内部

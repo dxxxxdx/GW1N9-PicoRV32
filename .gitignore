@@ -2,6 +2,7 @@
 /build/
 /cmake-build-*/
 /impl/
+/tools/outputs/
 /build-phase-probe/
 /*.gprj.user
 /.user

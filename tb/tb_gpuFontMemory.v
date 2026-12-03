@@ -9,20 +9,15 @@ module tb_gpuFontMemory;
 
     reg mmio_valid = 0;
     wire mmio_ready;
-    reg [11:0] mmio_addr = 0;
+    reg [13:0] mmio_addr = 0;
     reg [31:0] mmio_wdata = 0;
     reg [3:0] mmio_wstrb = 0;
     wire [31:0] mmio_rdata;
     reg gpu_read_valid = 0;
     wire gpu_read_ready;
-    reg [9:0] gpu_read_word_addr = 0;
+    reg [11:0] gpu_read_word_addr = 0;
     wire [15:0] gpu_read_data;
     wire gpu_read_data_valid;
-    reg gpu_write_valid = 0;
-    wire gpu_write_ready;
-    reg [9:0] gpu_write_word_addr = 0;
-    reg [15:0] gpu_write_data = 0;
-    reg [1:0] gpu_write_strobe = 0;
     wire cpu_write_busy;
 
     gpuFontMemory dut (
@@ -34,16 +29,11 @@ module tb_gpuFontMemory;
         .gpu_read_word_addr(gpu_read_word_addr),
         .gpu_read_data(gpu_read_data),
         .gpu_read_data_valid(gpu_read_data_valid),
-        .gpu_write_valid(gpu_write_valid),
-        .gpu_write_ready(gpu_write_ready),
-        .gpu_write_word_addr(gpu_write_word_addr),
-        .gpu_write_data(gpu_write_data),
-        .gpu_write_strobe(gpu_write_strobe),
         .cpu_write_busy(cpu_write_busy)
     );
 
     task mmio_write;
-        input [11:0] address;
+        input [13:0] address;
         input [31:0] data;
         input [3:0] strobe;
         begin
@@ -60,7 +50,7 @@ module tb_gpuFontMemory;
     endtask
 
     task gpu_read_check;
-        input [9:0] wordAddress;
+        input [11:0] wordAddress;
         input [15:0] expected;
         begin
             @(negedge phy_clk);
@@ -77,7 +67,7 @@ module tb_gpuFontMemory;
     endtask
 
     task mmio_read_check;
-        input [11:0] address;
+        input [13:0] address;
         input [31:0] expected;
         reg [31:0] value;
         begin
@@ -95,50 +85,50 @@ module tb_gpuFontMemory;
         end
     endtask
 
+    integer bank;
     initial begin
         repeat (4) @(negedge clk);
         reset_n = 1;
         repeat (4) @(negedge clk);
-        mmio_addr = 0;
-        #1;
-        if (mmio_rdata !== 32'h464e_5431)
-            $fatal(1, "font magic mismatch");
-
-        mmio_write(12'h100, 32'ha1b2_c3d4, 4'hf);
-        mmio_read_check(12'h100, 32'ha1b2_c3d4);
-        gpu_read_check(10'd0, 16'hc3d4);
-        gpu_read_check(10'd1, 16'ha1b2);
-
-        mmio_write(12'h104, 32'h5566_7788, 4'hf);
-        mmio_write(12'h104, 32'haabb_ccdd, 4'b0101);
-        mmio_read_check(12'h104, 32'h55bb_77dd);
-        gpu_read_check(10'd2, 16'h77dd);
-        gpu_read_check(10'd3, 16'h55bb);
-
-        // GPU可以使用CPU不可见的最后256字节scratch，并支持逐字节写使能。
-        @(negedge phy_clk);
-        while (!gpu_write_ready) @(negedge phy_clk);
-        gpu_write_word_addr = 10'd900;
-        gpu_write_data = 16'h1234;
-        gpu_write_strobe = 2'b11;
-        gpu_write_valid = 1;
-        @(negedge phy_clk);
-        gpu_write_valid = 0;
-        gpu_read_check(10'd900, 16'h1234);
-        @(negedge phy_clk);
-        gpu_write_data = 16'habcd;
-        gpu_write_strobe = 2'b01;
-        gpu_write_valid = 1;
-        @(negedge phy_clk);
-        gpu_write_valid = 0;
-        gpu_read_check(10'd900, 16'h12cd);
-
-        // 保留的256字节scratch不在CPU写窗口内。
-        mmio_write(12'h800, 32'hffff_ffff, 4'hf);
-        if (cpu_write_busy)
-            $fatal(1, "out-of-window write unexpectedly entered RAM pipeline");
-
-        $display("PASS: font BSRAM CPU priority and GPU read/write scratch ports");
+        mmio_read_check(14'h0000, 32'h464e5432);
+        mmio_read_check(14'h0008, 8192);
+        mmio_read_check(14'h000c, 6144);
+        mmio_read_check(14'h0010, 2048);
+        mmio_read_check(14'h0014, 160);
+        for (bank = 0; bank < 4; bank = bank + 1) begin
+            mmio_write(14'h1000 + bank*2048, 32'h11223344 + bank, 4'hf);
+            mmio_read_check(14'h1000 + bank*2048, 32'h11223344 + bank);
+            gpu_read_check(bank*1024, 16'h3344 + bank);
+            gpu_read_check(bank*1024 + 1, 16'h1122);
+        end
+        // 每块末尾与下一块开头均独立，最后一个 CPU 字可访问。
+        mmio_write(14'h17fc, 32'habcd1234, 4'hf);
+        mmio_write(14'h1800, 32'h98765432, 4'hf);
+        mmio_write(14'h2ffc, 32'h55667788, 4'hf);
+        mmio_write(14'h2ffc, 32'haabbccdd, 4'b0101);
+        gpu_read_check(12'd1022, 16'h1234);
+        gpu_read_check(12'd1023, 16'habcd);
+        gpu_read_check(12'd1024, 16'h5432);
+        gpu_read_check(12'd4094, 16'h77dd);
+        gpu_read_check(12'd4095, 16'h55bb);
+        mmio_read_check(14'h2ffc, 32'h55bb77dd);
+        // 旧 FNT1 数据窗口已取消，不能别名到新素材区。
+        mmio_write(14'h0100, 32'hffffffff, 4'hf);
+        gpu_read_check(12'd0, 16'h3344);
+        // CPU 写入期间 GPU 请求等待，解除阻塞后应读到新值。
+        fork
+            mmio_write(14'h1000, 32'ha1b2c3d4, 4'hf);
+            begin
+                wait (!gpu_read_ready);
+                gpu_read_check(12'd0, 16'hc3d4);
+            end
+        join
+        mmio_read_check(14'h1000, 32'ha1b2c3d4);
+        $display("PASS: 8 KiB four-bank assets, CPU priority, boundaries and byte strobes");
         $finish;
     end
+    always @(posedge phy_clk)
+        if (reset_n && dut.operationBusyPhy && gpu_read_ready)
+            $fatal(1, "GPU accepted while CPU owns memory");
+    initial begin #100000; $fatal(1, "font memory watchdog"); end
 endmodule

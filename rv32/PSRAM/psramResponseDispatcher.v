@@ -3,8 +3,10 @@
 
 `include "rv32/PSRAM/psramFrameFormat.vh"
 
-// RX 完成环的唯一消费者。CPU 的最多 4 字节读取自动收进 32 位邮箱；GPU
+// RX 完成环的唯一消费者。CPU 的最多 4 字节读取自动收进 32 bit 邮箱；GPU
 // 的读载荷保持流式输出。写完成和错误完成只有头部，不会长期占住 RX 槽位。
+// 先读 8 字头取得 source/tag/write/status，再决定目的地；直到目的端以
+// ready 接收完头部及读载荷，才 pop 当前 RX 槽，不能提前复用存储。
 module psramResponseDispatcher (
     input  wire        clk,
     input  wire        reset_n,
@@ -70,6 +72,8 @@ module psramResponseDispatcher (
     assign rx_read_offset = state == D_HDR_REQ ? headerIndex :
                             (`PSRAM_FRAME_DATA_OFFSET + payloadIndex);
 
+    // RX 载荷保留偶地址对齐的原始 16 bit 数据；奇地址请求的第一个有效
+    // 字节位于第一组数据的高 8 bit，CPU 拼 32 bit 时丢掉前导低字节。
     wire [8:0] payloadSpan = {1'b0, rspActualLength} + rspAddr[0];
     wire [8:0] payloadWordCalc = (payloadSpan + 9'd1) >> 1;
     wire responseTypeValid = rspType[15:8] == 8'h52 &&
@@ -117,6 +121,7 @@ module psramResponseDispatcher (
                     end
                 end
 
+                // RX 环的块 RAM 同步读：REQ 发地址，WAIT 等下一拍 valid。
                 D_HDR_REQ: state <= D_HDR_WAIT;
 
                 D_HDR_WAIT: begin
@@ -141,6 +146,8 @@ module psramResponseDispatcher (
                 end
 
                 D_ROUTE: begin
+                    // CPU 先收齐最多三组对齐的 16 bit 数据，再一次性提供 32 bit
+                    // response；GPU 则先接收完成头，再按 ready 流式取数据。
                     rspWrite <= rspType[0];
                     rspSource <= rspType[1];
                     payloadWords <= payloadWordCalc[6:0];
@@ -182,7 +189,7 @@ module psramResponseDispatcher (
                         endcase
                         if (payloadIndex == payloadWords - 7'd1 ||
                             payloadIndex == 7'd2) begin
-                            // 最后一个字在本拍进入 cpuRawData，直接组合进结果，
+                            // 最后一组 16 bit 数据本拍进入 cpuRawData，直接组合进结果，
                             // 避免再增加一个专门的收尾状态。
                             if (!rspAddr[0]) begin
                                 cpu_rsp_data <= payloadIndex == 7'd0 ?
@@ -214,6 +221,8 @@ module psramResponseDispatcher (
                 end
 
                 D_GPU_OFFER: begin
+                    // GPU 必须先确认这张完成帧的 tag/status/length，
+                    // 随后的读载荷才开始输出。写完成和错误完成直接 pop。
                     if (gpu_rsp_ready) begin
                         gpu_rsp_valid <= 1'b0;
                         if (!gpu_rsp_write &&
@@ -240,6 +249,8 @@ module psramResponseDispatcher (
                 end
 
                 D_GPU_DATA_SEND: begin
+                    // 下游不 ready 时保持同一个 gpu_r_data/last 和 valid，
+                    // 不推进 RX 读地址；最后一组 16 bit 数据被接收后才能 pop。
                     if (gpu_r_ready) begin
                         gpu_r_valid <= 1'b0;
                         if (gpu_r_last) begin

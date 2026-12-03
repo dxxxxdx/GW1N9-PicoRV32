@@ -1,9 +1,9 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-// MMIO 控制的纯色矩形 GPU，目标是逻辑 PSRAM BACK 帧缓冲。
+// MMIO 控制的矩形、16x16 独立调色板图块及 8x16 ASCII GPU。
 // CPU 时钟域锁存一条命令，80 MHz PHY 时钟域完成裁剪、地址生成和突发拆分。
-// GPU 没有像素 FIFO：颜色在整个作业中保持不变，直接重复送给每个写 beat。
+// 素材经一个源字和一个输出像素寄存器直接填入事务环，无展开图像中转 RAM。
 module rectangleGpu #(
     parameter integer FRAME_WIDTH = 640,
     parameter integer FRAME_HEIGHT = 480,
@@ -20,6 +20,12 @@ module rectangleGpu #(
     input  wire [ 3:0] mmio_wstrb,
     output reg  [31:0] mmio_rdata,
 
+    output reg         font_read_valid,
+    input  wire        font_read_ready,
+    output reg  [11:0] font_read_word_addr,
+    input  wire [15:0] font_read_data,
+    input  wire        font_read_data_valid,
+
     output reg         gpu_job_busy,
     output reg         gpu_req_valid,
     input  wire        gpu_req_ready,
@@ -28,7 +34,7 @@ module rectangleGpu #(
     output reg  [21:0] gpu_req_addr,
     output reg  [ 7:0] gpu_req_length,
     output wire [15:0] gpu_req_flags,
-    output wire        gpu_w_valid,
+    output reg         gpu_w_valid,
     input  wire        gpu_w_ready,
     output wire [15:0] gpu_w_data,
     output wire [ 1:0] gpu_w_mask,
@@ -41,35 +47,79 @@ module rectangleGpu #(
     input  wire [15:0] gpu_rsp_tag,
     input  wire [ 7:0] gpu_rsp_status
 );
-    localparam [3:0] G_IDLE        = 4'd0,
-                     G_CAPTURE     = 4'd1,
-                     G_COMPARE     = 4'd2,
-                     G_CLIP        = 4'd3,
-                     G_VALIDATE    = 4'd4,
-                     G_PREP        = 4'd5,
-                     G_REQUEST     = 4'd6,
-                     G_DATA        = 4'd7,
-                     G_WAIT_SUBMIT = 4'd8,
-                     G_WAIT_RSP    = 4'd9,
-                     G_CHECK_RSP   = 4'd10,
-                     G_ADVANCE     = 4'd11,
-                     G_SPLIT       = 4'd12,
-                     G_FORM_REQ    = 4'd13;
+    localparam [4:0] G_IDLE        = 5'd0,
+                     G_CAPTURE     = 5'd1,
+                     G_COMPARE     = 5'd2,
+                     G_CLIP        = 5'd3,
+                     G_VALIDATE    = 5'd4,
+                     G_PREP        = 5'd5,
+                     G_REQUEST     = 5'd6,
+                     G_DATA        = 5'd7,
+                     G_WAIT_SUBMIT = 5'd8,
+                     G_WAIT_RSP    = 5'd9,
+                     G_CHECK_RSP   = 5'd10,
+                     G_ADVANCE     = 5'd11,
+                     G_SPLIT       = 5'd12,
+                     G_FORM_REQ    = 5'd13,
+                     G_PAL_REQ     = 5'd14,
+                     G_PAL_WAIT    = 5'd15,
+                     G_SRC_PREP    = 5'd16,
+                     G_SRC_REQ     = 5'd17,
+                     G_SRC_WAIT    = 5'd18,
+                     G_PIXEL       = 5'd19,
+                     G_FINISH      = 5'd20,
+                     G_PAL_START   = 5'd21,
+                     G_SRC_CHECK   = 5'd22,
+                     G_NEXT_ROW    = 5'd23;
     localparam integer STRIDE_BYTES = FRAME_WIDTH * 2;
-    localparam [15:0] FRAME_WIDTH_U16 = FRAME_WIDTH;
-    localparam [15:0] FRAME_HEIGHT_U16 = FRAME_HEIGHT;
-    localparam [9:0] MAX_BURST_WORDS_U10 = MAX_BURST_WORDS;
-    localparam [21:0] STRIDE_BYTES_U22 = STRIDE_BYTES;
+    localparam [15:0] FRAME_WIDTH_U16 = FRAME_WIDTH[15:0];
+    localparam [15:0] FRAME_HEIGHT_U16 = FRAME_HEIGHT[15:0];
+    localparam [9:0] MAX_BURST_WORDS_U10 = MAX_BURST_WORDS[9:0];
+    localparam [21:0] STRIDE_BYTES_U22 = STRIDE_BYTES[21:0];
 
     reg [15:0] xReg, yReg, widthReg, heightReg, colorReg;
     reg [15:0] jobX, jobY, jobWidth, jobHeight, jobColor;
+    reg [31:0] modeReg, sourceReg;
+    reg [15:0] foregroundReg, backgroundReg;
+    reg [1:0] jobMode;
+    reg jobValid;
+    reg [11:0] jobSourceWord;
+    reg [15:0] jobForeground, jobBackground;
+    reg [7:0] lastError;
+    wire stagedValid = modeReg == 32'd0 ||
+        (modeReg == 32'd1 && sourceReg >= 32'h03004000 &&
+         sourceReg <= 32'h03005760 && sourceReg[1:0] == 2'b00) ||
+        (modeReg == 32'd2 && sourceReg >= 32'h03005800 &&
+         sourceReg <= 32'h03005ff0 && sourceReg[3:0] == 4'b0000);
+
+    function [31:0] mergeBytes;
+        input [31:0] oldValue, newValue;
+        input [3:0] strobe;
+        integer lane;
+        begin
+            mergeBytes = oldValue;
+            for (lane = 0; lane < 4; lane = lane + 1)
+                if (strobe[lane]) mergeBytes[lane*8 +: 8] = newValue[lane*8 +: 8];
+        end
+    endfunction
+    function [15:0] mergeLowBytes;
+        input [15:0] oldValue;
+        input [31:0] newValue;
+        input [3:0] strobe;
+        begin
+            mergeLowBytes = oldValue;
+            if (strobe[0]) mergeLowBytes[7:0] = newValue[7:0];
+            if (strobe[1]) mergeLowBytes[15:8] = newValue[15:8];
+        end
+    endfunction
     reg        requestToggle;
     reg        cpuBusy;
     reg [15:0] completionCount;
     reg        doneMeta, doneSync, doneSeen;
 
     // START 时把参数复制到 job*，作业结束前保持不变。requestToggle 经过两级
-    // 同步进入 PHY 域，因此 job* 可以作为随请求一起跨域的稳定数据包。
+    // 同步进入 PHY 域；job* 保持到完成应答返回，GPU 看到同步请求后一次捕获
+    // 稳定数据包。多位参数不逐位独立同步，避免增加大量无用寄存器。
     always @(posedge clk) begin
         mmio_ready <= mmio_valid;
         doneMeta <= doneTogglePhy;
@@ -87,6 +137,16 @@ module rectangleGpu #(
             jobWidth       <= 16'd0;
             jobHeight      <= 16'd0;
             jobColor       <= 16'd0;
+            modeReg <= 32'd0;
+            sourceReg <= 32'd0;
+            foregroundReg <= 16'hffff;
+            backgroundReg <= 16'h0000;
+            jobMode <= 2'd0;
+            jobValid <= 1'b1;
+            jobSourceWord <= 12'd0;
+            jobForeground <= 16'd0;
+            jobBackground <= 16'd0;
+            lastError <= 8'd0;
             requestToggle  <= 1'b0;
             cpuBusy        <= 1'b0;
             completionCount <= 16'd0;
@@ -97,32 +157,39 @@ module rectangleGpu #(
             if (doneSync != doneSeen) begin
                 doneSeen <= doneSync;
                 cpuBusy <= 1'b0;
+                lastError <= errorPhy;
                 completionCount <= completionCount + 16'd1;
             end
 
             // GPU 没有命令队列。busy 时总线仍正常应答，但参数和 START 写入被丢弃；
             // 软件必须等 idle 后再完整写下一组参数。
             if (mmio_valid && !mmio_ready && |mmio_wstrb && !cpuBusy) begin
-                case (mmio_addr[5:2])
-                    4'd2: if (mmio_wstrb[0] || mmio_wstrb[1])
-                              xReg <= mmio_wdata[15:0];
-                    4'd3: if (mmio_wstrb[0] || mmio_wstrb[1])
-                              yReg <= mmio_wdata[15:0];
-                    4'd4: if (mmio_wstrb[0] || mmio_wstrb[1])
-                              widthReg <= mmio_wdata[15:0];
-                    4'd5: if (mmio_wstrb[0] || mmio_wstrb[1])
-                              heightReg <= mmio_wdata[15:0];
-                    4'd6: if (mmio_wstrb[0] || mmio_wstrb[1])
-                              colorReg <= mmio_wdata[15:0];
-                    4'd7: if (mmio_wstrb[0] && mmio_wdata[0]) begin
+                case (mmio_addr[11:2])
+                    10'd2: xReg <= mergeLowBytes(xReg, mmio_wdata, mmio_wstrb);
+                    10'd3: yReg <= mergeLowBytes(yReg, mmio_wdata, mmio_wstrb);
+                    10'd4: widthReg <= mergeLowBytes(widthReg, mmio_wdata, mmio_wstrb);
+                    10'd5: heightReg <= mergeLowBytes(heightReg, mmio_wdata, mmio_wstrb);
+                    10'd6: colorReg <= mergeLowBytes(colorReg, mmio_wdata, mmio_wstrb);
+                    10'd7: if (mmio_wstrb[0] && mmio_wdata[0]) begin
                         jobX <= xReg;
                         jobY <= yReg;
                         jobWidth <= widthReg;
                         jobHeight <= heightReg;
                         jobColor <= colorReg;
+                        jobMode <= modeReg[1:0];
+                        jobValid <= stagedValid;
+                        // 已检查完整地址；窗口基址 0x03004000 按 8 KiB 对齐。
+                        jobSourceWord <= sourceReg[12:1];
+                        jobForeground <= foregroundReg;
+                        jobBackground <= backgroundReg;
+                        lastError <= 8'd0;
                         requestToggle <= ~requestToggle;
                         cpuBusy <= 1'b1;
                     end
+                    10'd9: modeReg <= mergeBytes(modeReg, mmio_wdata, mmio_wstrb);
+                    10'd10: sourceReg <= mergeBytes(sourceReg, mmio_wdata, mmio_wstrb);
+                    10'd11: foregroundReg <= mergeLowBytes(foregroundReg, mmio_wdata, mmio_wstrb);
+                    10'd12: backgroundReg <= mergeLowBytes(backgroundReg, mmio_wdata, mmio_wstrb);
                     default: begin end
                 endcase
             end
@@ -130,27 +197,27 @@ module rectangleGpu #(
     end
 
     always @* begin
-        case (mmio_addr[5:2])
-            4'd0: mmio_rdata = 32'h4750_5531; // "GPU1"
-            4'd1: mmio_rdata = {completionCount, 15'd0, cpuBusy};
-            4'd2: mmio_rdata = {16'd0, xReg};
-            4'd3: mmio_rdata = {16'd0, yReg};
-            4'd4: mmio_rdata = {16'd0, widthReg};
-            4'd5: mmio_rdata = {16'd0, heightReg};
-            4'd6: mmio_rdata = {16'd0, colorReg};
-            4'd8: mmio_rdata = {FRAME_HEIGHT[15:0], FRAME_WIDTH[15:0]};
+        case (mmio_addr[11:2])
+            10'd0: mmio_rdata = 32'h4750_5531; // "GPU1"
+            10'd1: mmio_rdata = {completionCount, 15'd0, cpuBusy};
+            10'd2: mmio_rdata = {16'd0, xReg};
+            10'd3: mmio_rdata = {16'd0, yReg};
+            10'd4: mmio_rdata = {16'd0, widthReg};
+            10'd5: mmio_rdata = {16'd0, heightReg};
+            10'd6: mmio_rdata = {16'd0, colorReg};
+            10'd8: mmio_rdata = {FRAME_HEIGHT[15:0], FRAME_WIDTH[15:0]};
+            10'd9: mmio_rdata = modeReg;
+            10'd10: mmio_rdata = sourceReg;
+            10'd11: mmio_rdata = {16'd0, foregroundReg};
+            10'd12: mmio_rdata = {16'd0, backgroundReg};
+            10'd13: mmio_rdata = {24'd0, lastError};
             default: mmio_rdata = 32'd0;
         endcase
     end
 
-    reg [3:0] gpuState;
+    reg [4:0] gpuState;
     reg [2:0] phyResetPipe = 3'b000;
     reg reqMetaPhy, reqSyncPhy, reqSeenPhy;
-    reg [15:0] jobXMetaPhy, jobXSyncPhy;
-    reg [15:0] jobYMetaPhy, jobYSyncPhy;
-    reg [15:0] jobWidthMetaPhy, jobWidthSyncPhy;
-    reg [15:0] jobHeightMetaPhy, jobHeightSyncPhy;
-    reg [15:0] jobColorMetaPhy, jobColorSyncPhy;
     reg doneTogglePhy;
     reg [21:0] rowStart;
     reg [21:0] currentAddr;
@@ -158,6 +225,36 @@ module rectangleGpu #(
     reg [9:0] wordsLeft;
     reg [8:0] rowsLeft;
     reg [15:0] colorPhy;
+    reg [1:0] modePhy;
+    reg validPhy;
+    reg [11:0] sourceBase;
+    reg [15:0] foregroundPhy, backgroundPhy;
+    reg [7:0] errorPhy;
+    reg [15:0] palette [0:15];
+    reg [3:0] paletteIndex;
+    reg [3:0] sourceRow;
+    reg [4:0] sourceColumn;
+    reg [15:0] sourceWord;
+    reg [11:0] cachedAddress;
+    reg cacheValid;
+    reg sourceReturnData;
+    reg [15:0] pixelData;
+    reg [1:0] pixelMask;
+    reg palettePhase;
+    reg [11:0] paletteAddress, pixelAddress, sourceRowBase;
+    wire cacheHit = cacheValid && cachedAddress == pixelAddress;
+    reg [3:0] paletteSelect;
+    always @* begin
+        case (sourceColumn[1:0])
+            2'd0: paletteSelect = sourceWord[7:4];
+            2'd1: paletteSelect = sourceWord[3:0];
+            2'd2: paletteSelect = sourceWord[15:12];
+            default: paletteSelect = sourceWord[11:8];
+        endcase
+    end
+    wire [7:0] asciiByte = sourceRow[0] ? sourceWord[15:8] : sourceWord[7:0];
+    wire asciiBit = asciiByte[3'd7 - sourceColumn[2:0]];
+    wire [15:0] asciiColor = asciiBit ? foregroundPhy : backgroundPhy;
     reg [15:0] xPhy, yPhy, widthPhy, heightPhy;
     reg [9:0] xAvailable;
     reg [8:0] yAvailable;
@@ -186,15 +283,10 @@ module rectangleGpu #(
     wire [6:0] wordsLimitedByLength =
         wordsLeft > MAX_BURST_WORDS_U10 ?
         MAX_BURST_WORDS_U10[6:0] : wordsLeft[6:0];
-    wire [6:0] nextBurstWords =
-        wordsLimitedByLength > wordsTo128Boundary ?
-        wordsTo128Boundary : wordsLimitedByLength;
-
     assign gpu_req_write = 1'b1;
     assign gpu_req_flags = 16'd0;
-    assign gpu_w_valid = gpuState == G_DATA;
-    assign gpu_w_data = colorPhy;
-    assign gpu_w_mask = 2'b00;
+    assign gpu_w_data = modePhy == 2'd0 ? colorPhy : pixelData;
+    assign gpu_w_mask = modePhy == 2'd0 ? 2'b00 : pixelMask;
     assign gpu_w_last = beatsRemaining == 7'd1;
     // ready 经本地寄存再送 Dispatcher，切断 GPU 状态位的高扇出反向路径。
     assign gpu_rsp_ready = gpuRspReadyReg;
@@ -203,32 +295,14 @@ module rectangleGpu #(
         phyResetPipe <= {phyResetPipe[1:0], reset_n};
         reqMetaPhy <= requestToggle;
         reqSyncPhy <= reqMetaPhy;
-        jobXMetaPhy <= jobX;
-        jobXSyncPhy <= jobXMetaPhy;
-        jobYMetaPhy <= jobY;
-        jobYSyncPhy <= jobYMetaPhy;
-        jobWidthMetaPhy <= jobWidth;
-        jobWidthSyncPhy <= jobWidthMetaPhy;
-        jobHeightMetaPhy <= jobHeight;
-        jobHeightSyncPhy <= jobHeightMetaPhy;
-        jobColorMetaPhy <= jobColor;
-        jobColorSyncPhy <= jobColorMetaPhy;
         gpuRspReadyReg <= gpuState == G_WAIT_RSP;
+        // 地址输出每拍寄存，避免复杂状态转移形成 RAM 地址寄存器的长 CE 路径。
+        font_read_word_addr <= palettePhase ? paletteAddress : pixelAddress;
 
         if (!phyResetPipe[2]) begin
             reqMetaPhy     <= 1'b0;
             reqSyncPhy     <= 1'b0;
             reqSeenPhy     <= 1'b0;
-            jobXMetaPhy    <= 16'd0;
-            jobXSyncPhy    <= 16'd0;
-            jobYMetaPhy    <= 16'd0;
-            jobYSyncPhy    <= 16'd0;
-            jobWidthMetaPhy <= 16'd0;
-            jobWidthSyncPhy <= 16'd0;
-            jobHeightMetaPhy <= 16'd0;
-            jobHeightSyncPhy <= 16'd0;
-            jobColorMetaPhy <= 16'd0;
-            jobColorSyncPhy <= 16'd0;
             doneTogglePhy  <= 1'b0;
             gpuState       <= G_IDLE;
             gpu_job_busy   <= 1'b0;
@@ -242,6 +316,28 @@ module rectangleGpu #(
             wordsLeft      <= 10'd0;
             rowsLeft       <= 9'd0;
             colorPhy       <= 16'd0;
+            modePhy <= 2'd0;
+            validPhy <= 1'b0;
+            sourceBase <= 12'd0;
+            foregroundPhy <= 16'd0;
+            backgroundPhy <= 16'd0;
+            errorPhy <= 8'd0;
+            paletteIndex <= 4'd0;
+            sourceRow <= 4'd0;
+            sourceColumn <= 5'd0;
+            sourceWord <= 16'd0;
+            cachedAddress <= 12'd0;
+            cacheValid <= 1'b0;
+            sourceReturnData <= 1'b0;
+            font_read_word_addr <= 12'd0;
+            font_read_valid <= 1'b0;
+            gpu_w_valid <= 1'b0;
+            palettePhase <= 1'b0;
+            paletteAddress <= 12'd0;
+            pixelAddress <= 12'd0;
+            sourceRowBase <= 12'd0;
+            pixelData <= 16'd0;
+            pixelMask <= 2'b00;
             xPhy           <= 16'd0;
             yPhy           <= 16'd0;
             widthPhy       <= 16'd0;
@@ -262,6 +358,12 @@ module rectangleGpu #(
             lengthLimitPhy <= 7'd1;
             boundaryLimitPhy <= 7'd1;
             gpuRspReadyReg   <= 1'b0;
+        end else if (gpu_submit_error && gpu_job_busy) begin
+            font_read_valid <= 1'b0;
+            gpu_w_valid <= 1'b0;
+            errorPhy <= 8'd2;
+            gpu_req_valid <= 1'b0;
+            gpuState <= G_FINISH;
         end else begin
             case (gpuState)
                 G_IDLE: begin
@@ -269,17 +371,30 @@ module rectangleGpu #(
                     // requestToggle 翻转表示 CPU 提交了一条新命令。
                     if (reqSyncPhy != reqSeenPhy) begin
                         reqSeenPhy <= reqSyncPhy;
-                        xPhy <= jobXSyncPhy;
-                        yPhy <= jobYSyncPhy;
-                        widthPhy <= jobWidthSyncPhy;
-                        heightPhy <= jobHeightSyncPhy;
-                        colorPhy <= jobColorSyncPhy;
+                        xPhy <= jobX;
+                        yPhy <= jobY;
+                        widthPhy <= jobMode == 2'd0 ? jobWidth :
+                                    (jobMode == 2'd1 ? 16'd16 : 16'd8);
+                        heightPhy <= jobMode == 2'd0 ? jobHeight : 16'd16;
+                        colorPhy <= jobColor;
+                        modePhy <= jobMode;
+                        validPhy <= jobValid;
+                        sourceBase <= jobSourceWord;
+                        paletteAddress <= jobSourceWord;
+                        palettePhase <= 1'b0;
+                        foregroundPhy <= jobForeground;
+                        backgroundPhy <= jobBackground;
+                        errorPhy <= 8'd0;
+                        sourceRow <= 4'd0;
+                        sourceColumn <= 5'd0;
+                        cacheValid <= 1'b0;
                         gpu_job_busy <= 1'b1;
                         gpuState <= G_CAPTURE;
                     end
                 end
 
                 G_CAPTURE: begin
+                    sourceRowBase <= sourceBase + (modePhy == 2'd1 ? 12'd16 : 12'd0);
                     // 计算首像素字节地址，以及 X/Y 方向还能容纳多少像素。
                     rowStart    <= jobStartAddr;
                     currentAddr <= jobStartAddr;
@@ -305,15 +420,74 @@ module rectangleGpu #(
                 end
 
                 G_VALIDATE: begin
-                    // 空矩形也算正常完成，但不会发任何 PSRAM 事务。
-                    if (rowWords == 10'd0 || rowsLeft == 9'd0) begin
-                        doneTogglePhy <= ~doneTogglePhy;
-                        gpu_job_busy <= 1'b0;
-                        gpuState <= G_IDLE;
+                    if (!validPhy) begin
+                        errorPhy <= 8'd1;
+                        gpuState <= G_FINISH;
+                    end else if (rowWords == 10'd0 || rowsLeft == 9'd0) begin
+                        gpuState <= G_FINISH;
                     end else begin
                         wordsLeft <= rowWords;
+                        if (modePhy == 2'd1) begin
+                            paletteIndex <= 4'd0;
+                            palettePhase <= 1'b1;
+                            gpuState <= G_PAL_START;
+                        end else gpuState <= G_PREP;
+                    end
+                end
+
+                G_PAL_START: begin
+                    font_read_valid <= 1'b1;
+                    gpuState <= G_PAL_REQ;
+                end
+                G_PAL_REQ: if (font_read_ready) begin
+                    font_read_valid <= 1'b0;
+                    gpuState <= G_PAL_WAIT;
+                end
+                G_PAL_WAIT: if (font_read_data_valid) begin
+                    palette[paletteIndex] <= font_read_data;
+                    if (paletteIndex == 4'd15) begin
+                        palettePhase <= 1'b0;
                         gpuState <= G_PREP;
                     end
+                    else begin
+                        paletteIndex <= paletteIndex + 4'd1;
+                        paletteAddress <= paletteAddress + 12'd1;
+                        gpuState <= G_PAL_START;
+                    end
+                end
+
+                G_SRC_PREP: begin
+                    pixelAddress <= sourceRowBase +
+                        (modePhy == 2'd1 ? {9'd0, sourceColumn[4:2]} : 12'd0);
+                    gpuState <= G_SRC_CHECK;
+                end
+                G_SRC_CHECK: begin
+                    if (cacheHit) gpuState <= sourceReturnData ? G_PIXEL : G_FORM_REQ;
+                    else begin
+                        font_read_valid <= 1'b1;
+                        gpuState <= G_SRC_REQ;
+                    end
+                end
+                G_SRC_REQ: if (font_read_ready) begin
+                    font_read_valid <= 1'b0;
+                    gpuState <= G_SRC_WAIT;
+                end
+                G_SRC_WAIT: if (font_read_data_valid) begin
+                    sourceWord <= font_read_data;
+                    cachedAddress <= font_read_word_addr;
+                    cacheValid <= 1'b1;
+                    gpuState <= sourceReturnData ? G_PIXEL : G_FORM_REQ;
+                end
+                G_PIXEL: begin
+                    gpu_w_valid <= 1'b1;
+                    if (modePhy == 2'd1) begin
+                        pixelData <= palette[paletteSelect];
+                        pixelMask <= paletteSelect == 4'd0 ? 2'b11 : 2'b00;
+                    end else begin
+                        pixelData <= {asciiColor[15:6], asciiColor[10], asciiColor[4:0]};
+                        pixelMask <= asciiColor[5] ? 2'b00 : 2'b11;
+                    end
+                    gpuState <= G_DATA;
                 end
 
                 G_PREP: begin
@@ -327,7 +501,8 @@ module rectangleGpu #(
                 G_SPLIT: begin
                     burstWords <= lengthLimitPhy > boundaryLimitPhy ?
                                   boundaryLimitPhy : lengthLimitPhy;
-                    gpuState <= G_FORM_REQ;
+                    sourceReturnData <= 1'b0;
+                    gpuState <= modePhy == 2'd0 ? G_FORM_REQ : G_SRC_PREP;
                 end
 
                 G_FORM_REQ: begin
@@ -346,30 +521,31 @@ module rectangleGpu #(
                                     {14'd0, burstWords, 1'b0};
                         gpu_req_valid <= 1'b0;
                         beatsRemaining <= burstWords;
-                        gpuState <= G_DATA;
+                        gpu_w_valid <= modePhy == 2'd0;
+                        gpuState <= modePhy == 2'd0 ? G_DATA : G_PIXEL;
                     end
                 end
 
                 G_DATA: begin
-                    // 进入本状态后 gpu_w_valid 按定义恒为 1，只需看入口的
-                    // ready。若把 valid 再并回来，综合器会形成
-                    // gpuState -> Ingress -> gpuState 的长组合自反馈路径。
                     if (gpu_w_ready) begin
-                        if (beatsRemaining == 7'd1)
+                        if (modePhy != 2'd0) sourceColumn <= sourceColumn + 5'd1;
+                        if (beatsRemaining == 7'd1) begin
+                            gpu_w_valid <= 1'b0;
                             gpuState <= G_WAIT_SUBMIT;
-                        else
+                        end
+                        else begin
                             beatsRemaining <= beatsRemaining - 7'd1;
+                            if (modePhy != 2'd0) begin
+                                gpu_w_valid <= 1'b0;
+                                sourceReturnData <= 1'b1;
+                                gpuState <= G_SRC_PREP;
+                            end
+                        end
                     end
                 end
 
                 G_WAIT_SUBMIT: begin
-                    if (gpu_submit_error) begin
-                        doneTogglePhy <= ~doneTogglePhy;
-                        gpu_job_busy <= 1'b0;
-                        gpuState <= G_IDLE;
-                    end else if (gpu_submit_done) begin
-                        gpuState <= G_WAIT_RSP;
-                    end
+                    if (gpu_submit_done) gpuState <= G_WAIT_RSP;
                 end
 
                 G_WAIT_RSP: begin
@@ -394,9 +570,8 @@ module rectangleGpu #(
 
                 G_ADVANCE: begin
                         if (rspErrorPhy) begin
-                            doneTogglePhy <= ~doneTogglePhy;
-                            gpu_job_busy <= 1'b0;
-                            gpuState <= G_IDLE;
+                            errorPhy <= 8'd3;
+                            gpuState <= G_FINISH;
                         end else begin
                             nextTagPhy <= nextTagPhy + 16'd1;
                             if (remainingWords != 10'd0) begin
@@ -404,17 +579,33 @@ module rectangleGpu #(
                                 wordsLeft <= remainingWords;
                                 gpuState <= G_PREP;
                             end else if (rowsLeft > 9'd1) begin
-                                rowStart <= rowStart + STRIDE_BYTES_U22;
-                                currentAddr <= rowStart + STRIDE_BYTES_U22;
-                                wordsLeft <= rowWords;
-                                rowsLeft <= rowsLeft - 9'd1;
-                                gpuState <= G_PREP;
+                                gpuState <= G_NEXT_ROW;
                             end else begin
-                                doneTogglePhy <= ~doneTogglePhy;
-                                gpu_job_busy <= 1'b0;
-                                gpuState <= G_IDLE;
+                                gpuState <= G_FINISH;
                             end
                         end
+                end
+
+                // 宽剩余计数只决定进入该状态，不再同拍控制源行地址的 CE。
+                G_NEXT_ROW: begin
+                    rowStart <= rowStart + STRIDE_BYTES_U22;
+                    currentAddr <= rowStart + STRIDE_BYTES_U22;
+                    wordsLeft <= rowWords;
+                    rowsLeft <= rowsLeft - 9'd1;
+                    if (modePhy == 2'd1) sourceRowBase <= sourceRowBase + 12'd4;
+                    else if (sourceRow[0]) sourceRowBase <= sourceRowBase + 12'd1;
+                    sourceRow <= sourceRow + 4'd1;
+                    sourceColumn <= 5'd0;
+                    gpuState <= G_PREP;
+                end
+
+                G_FINISH: begin
+                    gpu_w_valid <= 1'b0;
+                    font_read_valid <= 1'b0;
+                    doneTogglePhy <= ~doneTogglePhy;
+                    gpu_job_busy <= 1'b0;
+                    gpu_req_valid <= 1'b0;
+                    gpuState <= G_IDLE;
                 end
 
                 default: begin

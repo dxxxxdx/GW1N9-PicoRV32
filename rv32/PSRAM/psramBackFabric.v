@@ -5,6 +5,10 @@
 
 // CPU/GPU 共用的 BACK 事务子系统。该文件只做结构连接：入口、TX环、执行器、
 // RX环和响应分发分别放在独立模块中。Switcher 最终只看到下面的一根 back_* 总线。
+// 数据流：CPU 邮箱/GPU -> ingress -> TX -> engine -> Switcher/PHY；
+// 完成流：PHY -> engine -> RX -> dispatcher -> CPU 邮箱/GPU。
+// CPU 邮箱的 clk 与其余事务模块的 phy_clk 不同，跨域只在 cpuMmio 内处理。
+// HDMI 的 FRONT 读请求不经过本模块，也不会占用 TX/RX 槽位。
 module psramBackFabric (
     input  wire        clk,
     input  wire        phy_clk,
@@ -213,6 +217,8 @@ module psramBackFabric (
         .busy(dispatcherBusy)
     );
 
+    // 只用 BACK 提交路径定义排空：无 pending/填帧、TX 已空、执行器空闲。
+    // RX 响应仍可在分发中；换帧只需保证旧 BACK 不再有物理写事务。
     assign quiescent = txQuiescent && engineIdle && !ingressBusy;
     assign busy = !quiescent;
 

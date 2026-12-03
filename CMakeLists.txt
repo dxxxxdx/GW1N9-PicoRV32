@@ -149,9 +149,17 @@ add_custom_command(TARGET firmware POST_BUILD
             "-DOUTPUT_FILE=${FIRMWARE_ASM}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/objdump.cmake"
     COMMAND "${RISCV_SIZE}" "$<TARGET_FILE:firmware>"
+    COMMAND "${CMAKE_COMMAND}"
+            "-DINPUT_FILE=${FIRMWARE_BIN}"
+            "-DOUTPUT_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tools/outputs"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/export_firmware.cmake"
     BYPRODUCTS "${FIRMWARE_BIN}" "${FIRMWARE_ASM}"
     COMMENT "Generating helloworld.bin and helloworld.asm"
     VERBATIM
 )
 
 add_custom_target(asm DEPENDS firmware)
+
+# Updating the exporter also refreshes the delivery on the next build.
+set_property(TARGET firmware APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/export_firmware.cmake")

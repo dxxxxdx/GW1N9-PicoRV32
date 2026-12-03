@@ -449,11 +449,17 @@ module rv32top #(
     wire hdmiPixelTake;
     wire hdmiUnderflow;
 
+    wire fontReadValid, fontReadReady, fontGpuDataValid, fontCpuWriteBusy;
+    wire [11:0] fontReadAddr;
+    wire [15:0] fontGpuData;
     rectangleGpu gpu (
         .clk(sysClk), .phy_clk(psramClk), .reset_n(cpuReset_n),
         .mmio_valid(gpucfg_valid), .mmio_ready(gpucfg_ready),
         .mmio_addr(gpucfg_addr[11:0]), .mmio_wdata(gpucfg_wdata),
         .mmio_wstrb(gpucfg_wstrb), .mmio_rdata(gpucfg_rdata),
+        .font_read_valid(fontReadValid), .font_read_ready(fontReadReady),
+        .font_read_word_addr(fontReadAddr), .font_read_data(fontGpuData),
+        .font_read_data_valid(fontGpuDataValid),
         .gpu_job_busy(gpuJobBusy),
         .gpu_req_valid(gpuReqValid), .gpu_req_ready(gpuReqReady),
         .gpu_req_write(gpuReqWrite), .gpu_req_tag(gpuReqTag),
@@ -468,22 +474,15 @@ module rv32top #(
         .gpu_rsp_status(gpuRspStatus)
     );
 
-    // 字库已经独立占用一块BSRAM；当前矩形GPU尚未使用字模/scratch，GPU读写
-    // 端口先保持空闲，后续字符/颜色变换GPU可以直接接入。
-    wire fontGpuDataValid;
-    wire [15:0] fontGpuData;
-    wire fontCpuWriteBusy;
+    // 4 块 BSRAM：6 KiB 图块与独立调色板，2 KiB ASCII；CPU 写入优先。
     gpuFontMemory fontMemory (
         .clk(sysClk), .phy_clk(psramClk), .reset_n(cpuReset_n),
         .mmio_valid(font_valid), .mmio_ready(font_ready),
-        .mmio_addr(font_addr[11:0]), .mmio_wdata(font_wdata),
+        .mmio_addr(font_addr[13:0]), .mmio_wdata(font_wdata),
         .mmio_wstrb(font_wstrb), .mmio_rdata(font_rdata),
-        .gpu_read_valid(1'b0), .gpu_read_ready(),
-        .gpu_read_word_addr(10'd0), .gpu_read_data(fontGpuData),
+        .gpu_read_valid(fontReadValid), .gpu_read_ready(fontReadReady),
+        .gpu_read_word_addr(fontReadAddr), .gpu_read_data(fontGpuData),
         .gpu_read_data_valid(fontGpuDataValid),
-        .gpu_write_valid(1'b0), .gpu_write_ready(),
-        .gpu_write_word_addr(10'd0), .gpu_write_data(16'd0),
-        .gpu_write_strobe(2'b00),
         .cpu_write_busy(fontCpuWriteBusy)
     );
 

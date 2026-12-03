@@ -7,6 +7,9 @@
 // 队列和生产者身份。HDMI独占FRONT。交换请求先进入pending；若GPU作业仍在
 // 生成后续burst，BACK入口保持开放，HDMI也继续刷新旧FRONT。生产者结束后封住
 // BACK入口，等事务环排空才向HDMI武装交换；下一个帧边界再原子翻转front_die。
+// 复位时 front_die=1：die1 是 FRONT，die0 是 BACK；交换后两者互换。
+// 每颗 die 都有独立 PHY，FRONT 和 BACK 可同时访问不同 die；同一 die
+// 的命令接受后由 owner0/owner1 锁住来源直到 done，避免返回数据串路。
 module psramSwitcher (
     input  wire        clk,
     input  wire        reset_n,
@@ -92,9 +95,9 @@ module psramSwitcher (
     reg [1:0] owner1;
     reg frameBoundarySeen;
 
-    // BACK 写流的近 PHY 弹性缓冲。事务执行器把一个 beat 放进这里时就收到
+    // BACK 写流的近 PHY 弹性缓冲。事务执行器把一组 16 bit 数据放进来就收到
     // back_w_take；真正的 PHY w_take 只移动这三个本地寄存器，不再跨芯片
-    // 布局区域反向控制执行器。三项足以覆盖同步控制延迟，物理流仍可每拍一字。
+    // 布局区域反向控制执行器。三项足以覆盖同步控制延迟，物理流仍可每拍传 16 bit。
     reg [17:0] backWriteFifo0;
     reg [17:0] backWriteFifo1;
     reg [17:0] backWriteFifo2;
@@ -122,7 +125,9 @@ module psramSwitcher (
     wire backFree = !backBusy &&
                     (front_die ? die0PipeFree : die1PipeFree);
 
-    // 已提交BACK事务即使交换正在等待也必须被接收，否则队列和交换会互等。
+    // 已提交 BACK 事务即使交换正在等待也必须被接收，否则队列和交换
+    // 会互等。此 ready 是 Switcher/命令管线的接收许可，非 PHY 引脚
+    // 上的 CA 已经发送；psramCommandPipe 还会把命令再寄存一级。
     assign back_cmd_ready = bothInitialized && backFree;
     assign hdmi_cmd_ready = bothInitialized && !frameBoundarySeen && frontFree;
 
@@ -153,6 +158,8 @@ module psramSwitcher (
                        (backOwns1 && phy1_w_take);
     wire backBufferTake = backWriteStream && backWordsToBuffer != 7'd0 &&
                           backWriteCount < 2'd3;
+    // 两个 take 不同：back_w_take 让执行器推进预取队列；backPhyTake
+    // 表示 PHY 消耗 FIFO 队首。缓冲深度未满时两者可在同拍并行发生。
     assign back_w_take = backBufferTake;
     wire [15:0] backRdataRaw = backOwns0 ? phy0_r_data : phy1_r_data;
     wire backRvalidRaw = (backOwns0 && phy0_r_valid) ||
@@ -177,6 +184,8 @@ module psramSwitcher (
 
     wire newSwap = swap_request_pulse && !swap_pending;
     wire frameBoundaryNow = frame_done_pulse && swap_request_hdmi;
+    // HDMI 报帧末以后还要等两颗 die 的命令管线、PHY 和持有者全部空闲。
+    // 只有这些条件与 BACK 环排空同时成立，才可以改变 front_die。
     wire canSwap = (frameBoundarySeen || frameBoundaryNow) &&
                    !back_producer_busy && back_quiescent &&
                    !frontBusy && !backBusy &&
@@ -227,6 +236,8 @@ module psramSwitcher (
                 frameBoundarySeen <= 1'b1;
 
             if (phy0_cmd_valid && phy0_cmd_ready) begin
+                // 锁存接受命令时的逻辑身份，而不是用后续可能翻转的
+                // front_die 去解释这笔命令的读数据和 done。
                 active0 <= 1'b1;
                 owner0 <= front_die ? OWNER_BACK : OWNER_FRONT;
             end
@@ -236,6 +247,8 @@ module psramSwitcher (
             end
 
             if (back_cmd_valid && back_cmd_ready) begin
+                // 新 BACK burst 开始时记录预计缓存的 16 bit 数据总组数。即使 PHY
+                // 还没发完 CA，写数据也可提前进入近 PHY FIFO。
                 backBusy <= 1'b1;
                 backWriteCount <= 2'd0;
                 if (back_cmd_write) begin
@@ -301,6 +314,8 @@ module psramSwitcher (
                 frontBusy <= 1'b0;
 
             if (back_abort) begin
+                // 只清本层的 BACK 所有权/缓冲状态；上层子系统另以
+                // recoveryCount 复位命令管线和两颗 PHY，重新初始化 CR0。
                 if (owner0 == OWNER_BACK) begin
                     active0 <= 1'b0;
                     owner0 <= OWNER_NONE;

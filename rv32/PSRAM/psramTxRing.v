@@ -5,6 +5,8 @@
 
 // 固定帧长的 PSRAM 请求环。写侧只能填写 txWrSlot，完整 commit 后写指针才
 // 前进；读侧只能观察 txRdSlot，事务执行完成后 pop。半帧永远不会出现在队头。
+// reserve 只锁住当前写槽，不增加 level；commit 才使帧对执行器可见。
+// abort 放弃未提交槽，下一次 reserve 会从同一槽位重新覆盖。
 module psramTxRing (
     input  wire        clk,
     input  wire        reset_n,
@@ -38,6 +40,8 @@ module psramTxRing (
     wire abortFire = abort && fill_active;
     wire popFire = pop && frame_valid;
 
+    // level 只统计已提交、尚未 pop 的帧；fill_active 是额外的未提交占用。
+    // quiescent 同时检查两者，供换帧屏障判断 BACK 已无待处理写入。
     assign full = level == 4'd8;
     assign empty = level == 4'd0;
     assign frame_valid = !empty;
@@ -50,9 +54,9 @@ module psramTxRing (
     wire [13:0] ramWriteAddress = {ramWriteIndex, 2'b00, 2'b11};
     wire [13:0] ramReadAddress = {ramReadIndex, 4'b0000};
 
-    // 高云专用 SDPX9B：18K BSRAM 的 1024 x 18 半双口模式。低 16 位保存
-    // 数据，高 2 位保存每个 16 位 beat 的动态字节掩码。ADA[13:4] 和
-    // ADB[13:4] 是 10 位字地址，ADA[1:0]=2'b11 使能两个 9 位分片写入。
+    // 高云专用 SDPX9B：18K BSRAM 的 1024 x 18 bit 半双口模式。低 16 bit
+    // 保存数据，高 2 bit 保存对应两个字节的动态写掩码。ADA[13:4] 和
+    // ADB[13:4] 是 10 bit 存储单元地址，ADA[1:0]=2'b11 使能两个 9 bit 分片写入。
     // 移植时换成目标器件的一写一读 1024 x 18 同步块 RAM；读口保持一拍延迟。
     SDPX9B txFrameRam (
         .DO(ramReadData), .DI({18'd0, write_word}),
@@ -72,6 +76,8 @@ module psramTxRing (
 
     assign read_word = ramReadData[17:0];
 
+    // BSRAM 是同步读：发起读取后的下一拍才给出数据有效脉冲。
+    // commit/pop 同拍时 level 不变，但两个槽指针仍各自前进。
     always @(posedge clk) begin
         if (!reset_n) begin
             txWrSlot <= 3'd0;

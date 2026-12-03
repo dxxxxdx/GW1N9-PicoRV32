@@ -10,7 +10,8 @@
 //   0x0300_0000 - 0x0300_0fff : 4 KiB HDMI/PSRAM config window
 //   0x0300_1000 - 0x0300_1fff : 4 KiB frame-swap controller window
 //   0x0300_2000 - 0x0300_2fff : 4 KiB CPU PSRAM transaction window
-//   0x0300_3000 - 0x0300_3fff : 4 KiB GPU font-memory window
+//   0x0300_3000 - 0x0300_3fff : GPU asset control page
+//   0x0300_4000 - 0x0300_5fff : 8 KiB GPU tile/ASCII data window
 //   0x0300_f000 - 0x0300_ffff : 4 KiB rectangle-GPU window
 //
 // Downstream addresses are local byte offsets within the selected window.
@@ -32,6 +33,8 @@ module busManager #(
     parameter [31:0] PSRAMTX_MASK  = 32'hffff_f000,
     parameter [31:0] FONT_BASE     = 32'h0300_3000,
     parameter [31:0] FONT_MASK     = 32'hffff_f000,
+    parameter [31:0] FONTDATA_BASE = 32'h0300_4000,
+    parameter [31:0] FONTDATA_MASK = 32'hffff_e000,
     parameter [31:0] GPUCFG_BASE   = 32'h0300_f000,
     parameter [31:0] GPUCFG_MASK   = 32'hffff_f000,
 
@@ -106,7 +109,7 @@ module busManager #(
     output wire [ 3:0] psramtx_wstrb,
     input  wire [31:0] psramtx_rdata,
 
-    // GPU font-memory target. Address is local to its 4 KiB page.
+    // GPU assets: local +0x0000 control, +0x1000..+0x2fff data.
     output wire        font_valid,
     output wire        font_instr,
     input  wire        font_ready,
@@ -149,8 +152,8 @@ module busManager #(
                             (SWAPCFG_BASE & SWAPCFG_MASK);
     assign psramtx_select = (mem_addr & PSRAMTX_MASK) ==
                             (PSRAMTX_BASE & PSRAMTX_MASK);
-    assign font_select = (mem_addr & FONT_MASK) ==
-                         (FONT_BASE & FONT_MASK);
+    assign font_select = ((mem_addr & FONT_MASK) == (FONT_BASE & FONT_MASK)) ||
+                         ((mem_addr & FONTDATA_MASK) == (FONTDATA_BASE & FONTDATA_MASK));
     assign gpucfg_select = (mem_addr & GPUCFG_MASK) ==
                            (GPUCFG_BASE & GPUCFG_MASK);
 

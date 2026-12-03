@@ -5,6 +5,7 @@
 
 // PSRAM 完成环。事务引擎是唯一生产者，响应分发器是唯一消费者。事务开始前
 // 必须先 reserve；状态、读数据全部写完后 commit，消费者才会看到这一帧。
+// 先预留回包槽是必要的：PHY 的读数据一旦开始返回，不能被 RX 环反压。
 module psramRxRing (
     input  wire        clk,
     input  wire        reset_n,
@@ -37,6 +38,7 @@ module psramRxRing (
     wire abortFire = abort && reserve_active;
     wire popFire = pop && frame_valid;
 
+    // 与 TX 环相同，level 不包含正在填写的槽位；满环时执行器必须等待。
     assign full = level == 4'd8;
     assign empty = level == 4'd0;
     assign frame_valid = !empty;
@@ -69,6 +71,8 @@ module psramRxRing (
 
     assign read_word = ramReadData[17:0];
 
+    // 同步读延迟一拍，读数据有效脉冲对应上一拍的读请求和槽内偏移。
+    // 写完成或错误帧也必须由消费者 pop，否则 RX 槽位不会回收。
     always @(posedge clk) begin
         if (!reset_n) begin
             rxWrSlot <= 3'd0;

@@ -21,6 +21,8 @@ run_tb tb_psramSwitcher tb/tb_psramSwitcher.v rv32/PSRAM/psramSwitcher.v
 run_tb tb_rectangleGpu tb/tb_rectangleGpu.v rv32/GPU/rectangleGpu.v
 run_tb tb_gpuFontMemory tb/tb_gpuFontMemory.v tb/gowinSdpbModel.v \
     rv32/GPU/gpuFontMemory.v
+run_tb tb_gpuAssets tb/tb_gpuAssets.v tb/gowinSdpbModel.v \
+    tb/psramPinModel.v tb/psramLogicPrimitives.v rv32/GPU/*.v rv32/PSRAM/*.v
 run_tb tb_psramHdmiReader tb/tb_psramHdmiReader.v tb/gowinSdpbModel.v \
     rv32/HDMI/psramHdmiReader.v
 run_tb tb_hdmiTx tb/tb_hdmiTx.v rv32/HDMI/hdmiTx.v \

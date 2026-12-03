@@ -3,6 +3,9 @@
 
 // 完整PSRAM子系统：帧事务环、FRONT/BACK映射、两颗独立x8 PHY以及配置/交换
 // MMIO。CPU不再拥有4 MiB直接映射窗口，只通过transaction MMIO提交4字节请求。
+// clk 是 CPU/MMIO 域；phy_clk 是事务环、Switcher、两颗 PHY 的域；
+// clk_p 只用于产生 PSRAM CK。transaction_* 进入 BACK 事务邮箱，
+// hdmi_cmd_* 则直接进入 FRONT Switcher，不经过 TX/RX 环。
 module psramSubsystem #(
     parameter integer PHY_FREQ_HZ = 80_000_000,
     parameter integer LATENCY = 3
@@ -80,6 +83,9 @@ module psramSubsystem #(
     inout  wire [15:0] IO_psram_dq
 );
     // --------------------------------------------------------------- PHY reset
+    // 外部 reset_n 先同步释放到 phy_clk 域。后续 watchdog/相位重初始化
+    // 只拉低 phyIoReset_n，重新启动命令管线和物理 I/O；事务环使用
+    // phyReset_n，因而可以继续生成/消费错误完成而不被一起清空。
     reg [2:0] phyResetPipe = 3'b000;
     always @(posedge phy_clk)
         phyResetPipe <= {phyResetPipe[1:0], reset_n};
@@ -99,7 +105,9 @@ module psramSubsystem #(
     end
     wire phyIoReset_n = phyReset_n && recoveryCount == 4'd0;
 
-    // 诊断时切换相位后重启两颗PHY，使CR0写入也在所测相位执行。
+    // 诊断时切换相位后重启两颗 PHY，使 CR0 写入也在所测相位执行。
+    // 相位值经 ck_phase 输出给顶层时钟逻辑；重初始化事件以 toggle
+    // 穿过 CPU/PHY 时钟域，避免短脉冲在目的域丢失。
     reg [3:0] ckPhaseCpu;
     assign ck_phase = ckPhaseCpu;
     reg phaseReinitToggleCpu;
@@ -118,6 +126,8 @@ module psramSubsystem #(
     end
 
     // -------------------------------------------------------------- swap CDC
+    // 软件请求交换与软帧末各用一个 toggle 跨域；真实 HDMI 帧末本来就在
+    // PHY 域。Switcher 收到请求后还会等待 BACK 排空及下一帧边界。
     reg swapReqToggleCpu;
     reg softFrameToggleCpu;
     reg swapReqMetaPhy, swapReqSyncPhy, swapReqSeenPhy;
@@ -239,9 +249,10 @@ module psramSubsystem #(
     wire [15:0] switchSwapCount;
     wire switchFrontDie, switchBackDie;
 
-    // 临时上板定标寄存：低半字节是读采样延时，高半字节是写发射延时。
-    // CPU只在PHY空闲时改写，两级同步后同时送给两颗die；找到公共窗口后
-    // 这两个值会固化为常数并删除软件可写寄存器。
+    // 历史定标 MMIO 兼容寄存器：低 4 bit 读 tap，高 4 bit 写 tap。
+    // 值仍经两级同步送到两颗 PHY，但当前 psramPhy 不使用整拍 tap；
+    // 实际板级采样/发射相位取决于顶层时钟相位配置。不要把写入此寄存器
+    // 后的读回变化误判为物理采样点已经变化。
     reg [7:0] timingTapsCpu;
     reg [7:0] timingTapsMetaPhy;
     reg [7:0] timingTapsSyncPhy;
@@ -256,6 +267,8 @@ module psramSubsystem #(
     end
 
     // ------------------------------------------------------ direct CR0诊断CDC
+    // 该诊断直接走目标 PHY 的寄存器空间 CA，不占 BACK TX/RX 环，
+    // 因此 CR0 读对不能单独证明 CPU/GPU 事务环或显存数据路径正确。
     // CPU写toggle提交一次“指定die读CR0”。PHY域把请求保持到目标PHY空闲，
     // 完成后锁存16位原始样本并反转done toggle；返回数据在toggle穿过CDC期间
     // 始终保持不变，因此CPU可在检测到完成后安全取样。
@@ -355,6 +368,9 @@ module psramSubsystem #(
         .phy1_done(phyDone1), .phy1_init_done(bothPhyReady)
     );
 
+    // 每颗 die 的命令先由一项管线寄存，再等待对应 PHY cmd_ready。
+    // Switcher 的 back_cmd_ready/hdmi_cmd_ready 因而只代表管线收下，
+    // 真正的物理 CA 要在管线 out_valid && PHY ready 后才开始。
     psramCommandPipe commandPipe0 (
         .clk(phy_clk), .reset_n(phyIoReset_n), .abort(backAbort),
         .in_valid(switchCmdValid0), .in_ready(switchCmdReady0),
@@ -474,6 +490,10 @@ module psramSubsystem #(
     end
 
     // ------------------------------------------------------ HDMI/PSRAM MMIO
+    // cfg 字偏移：0 兼容 tap、1 状态、2 CR0 诊断请求/忙、3 HPSA
+    // 魔数、4 CR0 结果、5 时钟相位、6 重新初始化、7 HDMI 使能、
+    // 8/9 RWDS 采样轨迹、10 轨迹协议魔数。诊断结果由 done toggle
+    // 锁存到 CPU 域；读到 0xDEAD 应优先检查物理读响应与相位。
     always @(posedge clk) begin
         if (!reset_n) begin
             cfg_ready <= 1'b0;
@@ -540,6 +560,8 @@ module psramSubsystem #(
     end
 
     // ---------------------------------------------------------- swap MMIO
+    // swapcfg 字偏移 0 为 SWP1 魔数，1 为计数/状态，2 写入交换请求
+    // 或软帧末。请求被寄存并不立即翻转 die，实际完成由状态/计数反映。
     always @(posedge clk) begin
         if (!reset_n) begin
             swapcfg_ready <= 1'b0;
@@ -572,6 +594,9 @@ endmodule
 
 // Switcher/PHY边界的一项命令缓冲，切断长组合ready路径。流数据仍直连，命令
 // 被PHY接受后，Switcher自己的active状态会把该die锁到done。
+// in_valid && in_ready 只把命令装进 pending；out_valid && out_ready
+// 才是 PHY 接收。流数据不在这里缓存，BACK 写侧另由 Switcher 三项 FIFO
+// 缓冲，FRONT HDMI 只读无需写数据通道。
 module psramCommandPipe (
     input  wire        clk,
     input  wire        reset_n,

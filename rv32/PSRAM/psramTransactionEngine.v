@@ -4,8 +4,11 @@
 `include "rv32/PSRAM/psramFrameFormat.vh"
 
 // 请求环到物理 BACK 端口的事务执行器。一个逻辑帧最多描述 128 个有效
-// 字节；地址可以是奇数，因此内部最多读取 65 个对齐 16 位载荷字。物理 PHY
-// 每笔最多 64 字，并且不得跨 128 字节回绕边界，执行器会自动拆分。
+// 字节；地址可以是奇数，因此内部最多读取 65 组对齐的 16 bit 数据。物理
+// PHY 每笔最多传 128 字节，且不得跨 128 字节回绕边界，执行器会自动拆分。
+// 一次逻辑帧无论拆成几个物理 burst，最终只产生一张 RX 完成帧、只 pop
+// 一张 TX 帧。先 reserve RX 槽，再发任何物理读命令，以免不可反压的
+// PSRAM 返回数据到来时没有存放位置。
 module psramTransactionEngine #(
     parameter [15:0] WATCHDOG_CYCLES = 16'hffff
 ) (
@@ -76,7 +79,8 @@ module psramTransactionEngine #(
     reg [ 6:0] burstWords;
     reg [ 6:0] readBeatIndex;
 
-    // 两项预取队列只吸收 BSRAM 的同步读取延迟；有效载荷始终留在 BSRAM。
+    // 三项预取队列只吸收 BSRAM 的同步读取延迟；完整载荷始终留在 BSRAM。
+    // fetchPending 计入已发起但尚未返回的同步读，避免把预取寄存器挤满。
     reg [17:0] prefetch0;
     reg [17:0] prefetch1;
     reg [17:0] prefetch2;
@@ -100,6 +104,8 @@ module psramTransactionEngine #(
                                   {2'b00, fetchPending};
     wire fifoPop = state == E_ACTIVE && reqWrite && back_w_take &&
                    prefetchCount != 2'd0;
+    // back_w_take 表示 Switcher 的近 PHY 弹性缓冲已收下这一字，未必
+    // 是同拍送达 PSRAM 引脚；物理 PHY 稍后独立取走缓存中的数据。
     wire payloadReadIssue = writeStreamState &&
                             fetchIssued < burstWords &&
                             occupiedPrefetch < 3'd3;
@@ -120,6 +126,8 @@ module psramTransactionEngine #(
 
     wire [6:0] wordsToBoundary =
         7'd64 - {1'b0, currentAddr[6:1]};
+    // currentAddr 是偶地址。距下一个 128 字节边界还可传的 16 bit 数据组数
+    // 与整帧剩余的 16 bit 数据数量取小值，得到本次物理传输长度。
     wire [6:0] nextBurstWords =
         wordsRemaining > wordsToBoundary ?
         wordsToBoundary : wordsRemaining;
@@ -129,6 +137,8 @@ module psramTransactionEngine #(
                            reqLength != 8'd0 &&
                            reqLength <= `PSRAM_FRAME_MAX_BYTES;
     wire [8:0] logicalSpanBytes = {1'b0, reqLength} + reqAddr[0];
+    // 按字节精确长度扩展到偶地址的 16 bit 数据；奇地址时第一组的低字节
+    // 不属于请求。写掩码已由生产者随每个 TX 载荷字保存。
     wire [8:0] logicalWordsWide = (logicalSpanBytes + 9'd1) >> 1;
 
     reg [15:0] responseHeaderWord;
@@ -196,8 +206,8 @@ module psramTransactionEngine #(
             if (clear_errors)
                 timeout_sticky <= 1'b0;
 
-            // 写突发的 BSRAM 预取流水。每拍最多发一个同步读、接收一个字并
-            // 由 PHY 取走一个字；同时 push/pop 时保持队列深度不变。
+            // 写突发的 BSRAM 预取流水。每拍最多发一个同步读、接收一组
+            // 18 bit 载荷并向 Switcher 送出一组；同时 push/pop 时深度不变。
             if (state == E_PREP) begin
                 prefetchCount <= 2'd0;
                 fetchIssued <= 7'd0;
@@ -265,6 +275,8 @@ module psramTransactionEngine #(
                 E_IDLE: begin
                     responseStatus <= `PSRAM_STATUS_OK;
                     responseDetail <= 16'd0;
+                    // rx_reserve_valid 同拍由 tx_frame_valid 产生；只有 RX
+                    // 真的给出 ready 才开始读取 TX 描述符。
                     if (tx_frame_valid && rx_reserve_ready) begin
                         headerIndex <= 7'd0;
                         state <= E_HDR_REQ;
@@ -297,6 +309,8 @@ module psramTransactionEngine #(
                 end
 
                 E_VALIDATE: begin
+                    // 描述符校验失败也要写一张带原 tag/source 的错误完成帧，
+                    // 不触碰物理 PSRAM。成功时从偶地址开始执行。
                     reqWrite <= reqType[0];
                     reqSource <= reqType[1];
                     frameWordIndex <= 7'd0;
@@ -313,6 +327,8 @@ module psramTransactionEngine #(
                 end
 
                 E_PREP: begin
+                    // 每个 burst 重新计算边界；一张最多 128 字节的
+                    // 逻辑帧（奇地址最多覆盖 65 组 16 bit 数据）至多拆成两笔。
                     burstWords <= nextBurstWords;
                     burstIsLast <= wordsRemaining <= wordsToBoundary;
                     readBeatIndex <= 7'd0;
@@ -332,6 +348,8 @@ module psramTransactionEngine #(
                 end
 
                 E_CMD: begin
+                    // 此处的 ready 由 Switcher/命令管线给出，表示命令已
+                    // 被下游接住；PHY 自己的 cmd_ready 还隔着一级管线。
                     if (watchdogTimedOut) begin
                         watchdogTimedOut <= 1'b0;
                         responseStatus <= `PSRAM_STATUS_PHY_TIMEOUT;
@@ -344,6 +362,8 @@ module psramTransactionEngine #(
                 end
 
                 E_ACTIVE: begin
+                    // 读数据每个 r_valid 存入已预留的 RX 槽位；PHY 没有
+                    // r_ready，因此此处不得等待消费者逐字取数。
                     if (!reqWrite && back_r_valid) begin
                         rx_write_valid <= 1'b1;
                         rx_write_offset <= `PSRAM_FRAME_DATA_OFFSET +
@@ -360,6 +380,8 @@ module psramTransactionEngine #(
                         back_abort <= 1'b1;
                         state <= E_RSP_HEADER;
                     end else if (back_done) begin
+                        // 仅在物理 burst 完成后推进地址。最后一笔完成才写
+                        // 回包头；请求/回包在拆分期间一直保持同一个 tag。
                         if (!burstIsLast) begin
                             wordsRemaining <= wordsRemaining - burstWords;
                             frameWordIndex <= frameWordIndex + burstWords;
@@ -375,6 +397,9 @@ module psramTransactionEngine #(
                 end
 
                 E_RSP_HEADER: begin
+                    // 失败时 actual_length=0；成功时回报原请求字节数。
+                    // 注意：PHY 若因等不到 RWDS 自行返回 0xDEAD 并报 done，
+                    // 本层目前不能区分它和正常读值，仍可能标记为 OK。
                     rx_write_valid <= 1'b1;
                     rx_write_offset <= responseHeaderIndex;
                     rx_write_word <= {2'b00, responseHeaderWord};

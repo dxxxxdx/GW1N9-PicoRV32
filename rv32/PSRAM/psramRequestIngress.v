@@ -6,6 +6,9 @@
 // CPU/GPU 到请求环的唯一写入口。这里只处理同拍冲突和完整帧所有权，不改变
 // 已提交帧的先后顺序。两方同时请求时轮转选择；一方获准后一直持有写入口，
 // 直到描述符和全部载荷 commit，或者填写超时 abort。
+// 注意三级“接收”含义不同：cpu/gpu_req_ready=描述符已存本地 pending；
+// ring_reserve_valid/ready=取得 TX 空槽；ring_commit=整帧已写完可供执行。
+// 上游不能把 req_ready 或 submit_done 当成 PSRAM 物理事务完成。
 module psramRequestIngress #(
     parameter [15:0] FILL_TIMEOUT_CYCLES = 16'hffff
 ) (
@@ -55,6 +58,8 @@ module psramRequestIngress #(
     output reg         overflow_sticky,
     input  wire        clear_errors
 );
+    // 状态顺序：选 pending/占槽 -> 逐字填写 8 字描述符 -> 流入载荷 ->
+    // 刷掉最后一级缓存并提交；非法长度或填帧超时则放弃当前槽。
     // 该器件 CLS 已经比较紧张，紧凑编码比 one-hot 更容易布局。
     localparam [2:0] S_IDLE         = 3'd0,
                      S_HEADER       = 3'd1,
@@ -97,13 +102,15 @@ module psramRequestIngress #(
 
     wire captureCpu = accept_enable && !cpuPending && cpu_req_valid;
     wire captureGpu = accept_enable && !gpuPending && gpu_req_valid;
+    // 上次授予 GPU 时优先 CPU，反之优先 GPU；只有双方都 pending 时
+    // lastGrantGpu 才影响选择，避免持续同时请求时一方饿死。
     wire chooseGpu = gpuPending && (!cpuPending || !lastGrantGpu);
     wire chooseCpu = cpuPending && !chooseGpu;
     assign ring_reserve_valid = state == S_IDLE &&
                                 (cpuPending || gpuPending);
     wire requestFire = ring_reserve_valid && ring_reserve_ready;
 
-    // ready 由寄存器保持，进入载荷阶段后仍可连续每拍接收一个字，同时切断
+    // ready 由寄存器保持，进入载荷阶段后仍可连续每拍接收 16 bit 数据，同时切断
     // GPU 状态机 -> 入口状态译码 -> GPU 状态机的远距离组合控制链。
     assign cpu_w_ready = cpuDataReady;
     assign gpu_w_ready = gpuDataReady;
@@ -115,8 +122,8 @@ module psramRequestIngress #(
     wire [15:0] selectedWdata = ownerGpu ? gpu_w_data : cpu_w_data;
     wire [1:0] selectedWmask = ownerGpu ? gpu_w_mask : cpu_w_mask;
 
-    // 载荷先收进本地一级流水，下一拍再写远端TX BSRAM。连续流时旧字写RAM和
-    // 新字入寄存器同拍发生，吞吐仍为每拍一个16位beat。
+    // 载荷先收进本地一级流水，下一拍再写远端 TX BSRAM。连续流时旧的
+    // 18 bit 数据写 RAM、新的 18 bit 数据入寄存器可在同拍发生。
     assign ring_write_valid = state == S_HEADER_WRITE || dataBuffered;
     assign ring_write_offset = state == S_HEADER_WRITE ? headerWriteOffset :
                                                          dataWriteOffset;
@@ -143,6 +150,8 @@ module psramRequestIngress #(
     wire [8:0] selectedSpanBytes =
         {1'b0, chooseGpu ? gpuPendingLength : cpuPendingLength} +
         (chooseGpu ? gpuPendingAddr[0] : cpuPendingAddr[0]);
+    // 奇字节地址可能多触及一组 16 bit 数据，例如 128 字节需 65 组。
+    // 长度只以描述符为准；上游的 w_last 目前仅用于接口兼容/波形观察。
     wire [8:0] selectedWordCount = (selectedSpanBytes + 9'd1) >> 1;
     wire selectedLengthValid =
         (chooseGpu ? gpuPendingLength : cpuPendingLength) != 8'd0 &&
@@ -200,6 +209,7 @@ module psramRequestIngress #(
                 overflow_sticky <= 1'b0;
 
             if (captureCpu) begin
+                // ready 是已拍入本地单项邮箱的脉冲；此时尚未分配 TX 槽。
                 cpuPending <= 1'b1;
                 cpuPendingWrite <= cpu_req_write;
                 cpuPendingTag <= cpu_req_tag;
@@ -224,9 +234,9 @@ module psramRequestIngress #(
                                    (!gpuPending && gpu_req_valid)))
                 overflow_sticky <= 1'b1;
 
-            // 这是整帧载荷的总填写时限，而不是 beat 间空闲时限。CPU/GPU 的
-            // 正常帧最多 65 个字，默认 65535 拍留有很大余量。计数器只依赖
-            // 本地状态，不再被远端 w_valid 每拍清零。
+            // 这是整帧载荷的总填写时限，而不是两次 16 bit 数据之间的
+            // 空闲时限。正常请求最多 65 组，默认 65535 拍留有很大余量。
+            // 计数器只依赖本地状态，不再被远端 w_valid 每拍清零。
             if (state != S_DATA) begin
                 fillWatchdog <= 16'd0;
                 fillTimedOut <= 1'b0;
@@ -243,6 +253,8 @@ module psramRequestIngress #(
                     gpuDataReady <= 1'b0;
                     dataBuffered <= 1'b0;
                     if (requestFire) begin
+                        // 从本拍起 ownerGpu 锁定整帧，另一生产者最多只能
+                        // 留在 pending 中等待，不能在头部和数据之间插队。
                         if (chooseGpu)
                             gpuPending <= 1'b0;
                         else
@@ -282,6 +294,7 @@ module psramRequestIngress #(
                             dataBuffered <= 1'b0;
                             state <= S_DATA;
                         end else begin
+                            // 读请求没有 TX 载荷，8 字头写完即可提交。
                             ring_commit <= 1'b1;
                             if (ownerGpu)
                                 gpu_submit_done <= 1'b1;
@@ -306,9 +319,9 @@ module psramRequestIngress #(
                         dataWriteOffset <= `PSRAM_FRAME_DATA_OFFSET +
                                            dataIndex;
                         dataBuffered <= 1'b1;
-                        // 描述符 length 是一帧载荷长度的唯一权威。入口严格数够
-                        // expectedWords 后提交，不让源端的组合 w_last 穿过整个入口
-                        // 形成 GPU -> TX 环 commit 的长时序路径。
+                        // 描述符 length 是有效字节数的唯一权威。入口只在
+                        // 收齐对应数量的 16 bit 载荷后提交；不让源端组合
+                        // w_last 穿过入口形成 GPU -> TX 环 commit 长路径。
                         if (dataIndex == expectedWords - 7'd1) begin
                             cpuDataReady <= 1'b0;
                             gpuDataReady <= 1'b0;
@@ -335,6 +348,8 @@ module psramRequestIngress #(
                 end
 
                 S_ABORT: begin
+                    // ring_abort 不推进写指针，也不会把半帧暴露给执行器；
+                    // 生产者另收到 submit_error，CPU 邮箱会形成错误回包。
                     cpuDataReady <= 1'b0;
                     gpuDataReady <= 1'b0;
                     dataBuffered <= 1'b0;

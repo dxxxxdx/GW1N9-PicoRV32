@@ -7,6 +7,8 @@
 当前内核启用的具体指令和关闭的扩展见 [INSTRUCTION_SET.md](INSTRUCTION_SET.md)。
 当前 GPU/PSRAM 的软件调用、MMIO 和 RTL 数据通路见
 [PSRAM_GPU_SOFTWARE_AND_RTL.md](docs/PSRAM_GPU_SOFTWARE_AND_RTL.md)。
+一张可缩放、可点击源码入口的完整模块关系图见
+[PROJECT_ARCHITECTURE.svg](docs/PROJECT_ARCHITECTURE.svg)。
 
 ## 当前硬件结构
 
@@ -49,7 +51,8 @@ GW1NR9_rv32/
 ├── README.md
 ├── INSTRUCTION_SET.md       # 当前 RV32I 指令、伪指令和未启用扩展
 ├── docs/
-│   └── PSRAM_GPU_SOFTWARE_AND_RTL.md # 软件调用与硬件实现
+│   ├── PSRAM_GPU_SOFTWARE_AND_RTL.md # 软件调用与硬件实现
+│   └── PROJECT_ARCHITECTURE.svg      # 当前顶层的模块/数据流总图
 ├── rv32/
 │   ├── picorv32/
 │   │   └── picorv32.v       # PicoRV32 原始核心
@@ -74,7 +77,7 @@ GW1NR9_rv32/
 │   │   └── psramPhy.v       # 单个 x8 die 的 CA/RWDS/DDR PHY
 │   ├── GPU/
 │   │   ├── rectangleGpu.v   # RGB565 矩形裁剪与帧事务生成
-│   │   └── gpuFontMemory.v  # CPU/GPU 共用的 2 KiB 字模 BSRAM
+│   │   └── gpuFontMemory.v  # CPU/GPU 共用的 8 KiB 图块与 ASCII BSRAM
 │   ├── HDMI/
 │   │   ├── hdmiClock.v      # 126.667 MHz TMDS 与 25.333 MHz 像素时钟
 │   │   ├── hdmiTmdsEncoder.v # 8-bit 视频/控制符号到 10-bit TMDS
@@ -155,8 +158,10 @@ create_clock -name clock50MHz -period 20.000 \
 | `0x0300_0000`–`0x0300_0fff` | 4 KiB | HDMI/PSRAM 状态、魔数和 HDMI 使能 |
 | `0x0300_1000`–`0x0300_1fff` | 4 KiB | front/back SwapController |
 | `0x0300_2000`–`0x0300_2fff` | 4 KiB | CPU 到 BACK PSRAM 的 4 字节事务邮箱 |
-| `0x0300_3000`–`0x0300_3fff` | 4 KiB | 2 KiB GPU 字模/工作 BSRAM 页面 |
-| `0x0300_f000`–`0x0300_ffff` | 4 KiB | 矩形 GPU MMIO |
+| `0x0300_3000`–`0x0300_3fff` | 4 KiB | 素材内存控制页，魔数 FNT2 |
+| `0x0300_4000`–`0x0300_57ff` | 6 KiB | 16×16 图块记录，每张含独立调色板 |
+| `0x0300_5800`–`0x0300_5fff` | 2 KiB | 128 个 8×16 ASCII 字模 |
+| `0x0300_f000`–`0x0300_ffff` | 4 KiB | 矩形、图块、ASCII GPU MMIO |
 
 PicoRV32 的复位入口是 `0x0000_0100`，IRQ 入口位于 `0x0000_0000`，初始栈顶
 配置为 `0x0000_8000`。
@@ -192,18 +197,18 @@ HDMI DMA 每次从 PSRAM 连续读取 64 个 16-bit 像素（128 字节），通
 underflow 调试标志。FIFO 的可读/可写数量按“本拍更新后的本地指针”寄存，
 避免队列见底时因计数滞后一拍而多读一个旧像素。
 
-固件先用矩形 GPU 在两颗 die 上分别绘制深色全屏背景、中央灰色面板和绿色
-方块，写 `0x0300_1008` 请求交换；交换只会在当前 front 帧的最后一次 PSRAM
-burst 完成且两个 PHY 都空闲时发生。随后写 `0x0300_001c` bit 0 启动 HDMI。
+当前固件只运行 BOB 蘑菇动画。先把两颗 die 的帧缓冲填成 RGB565 蓝色
+`0x001f`，绘制 16×16 蘑菇和其下方的白色 `BOB`，然后开启 HDMI。
+蘑菇与名字一起沿半径 140 像素的圆周运动，256 步一圈，每次等待 HDMI 帧边界换页。
 
-动画阶段 CPU 不再直接读写 framebuffer。软件在每颗物理 die 上分别记住该
-缓冲区中方块的旧坐标；每帧先用灰色 GPU 矩形擦除旧方块，再在 64 点椭圆轨迹
-的新坐标绘制 24x24 绿色方块，等 GPU idle 后请求正常 HDMI 帧边界 swap。
-因此这个演示会持续覆盖矩形拆 burst、CPU/GPU 事务排队、双缓冲和原子换帧链路。
+每帧 CPU 先通过素材 MMIO 读取蘑菇的调色板，修改 `palette[2]` 的帽子颜色，
+再交给 GPU 绘制；像素索引数据只在启动时装载一次，白色和眼睛颜色保持不变。
+帽子按红、黄、绿、青、蓝、紫循环变色。ASCII 前景为 RGXB5515 白色，背景透明。
 
-启动时的 GPU readback 自测只用对齐 `lw/sw` 读取两个一组的 RGB565 像素。
-失败结果是位掩码：bit 0 为跨 128-byte burst 的矩形，bit 1 为右下角裁剪，
-bit 2 为零宽命令，bit 3 为完成计数。
+软件分别记录每颗物理 die 上蘑菇和名字的旧位置。每次在当前 BACK 上用蓝色擦除
+旧的 24×34 区域，再绘制新位置并交换，避免双缓冲中残留旧蘑菇和文字。
+启动时的 CR0 诊断、CPU 邮箱读写自检、矩形读回自检、按键中断测试及绿色方块动画均已关闭；
+保留接口版本检查、PSRAM 初始化等待和绘制/换页错误报告。
 
 RGB565 的有效像素流量约为 `640 * 480 * 2 * 60.3 = 37.0 MB/s`。单个 x8
 PSRAM die 在 80 MHz DDR 下的原始数据率为 160 MB/s；HDMI 独占 front die，
@@ -231,6 +236,27 @@ TX 环，再由执行器转换成 PHY burst；这一版 GPU 本身不需要像�
 busy 有效期间，所有写寄存器访问都会被忽略，软件
 必须等 idle 后再完整写入下一组参数。软件封装分别位于 `GPU.c`、`SwapController.c` 和
 `HDMI_PSRAM.c`。
+
+## 图块和 ASCII GPU
+
+`MODE` 位于 GPU 页 `+0x24`，0 为普通矩形、1 为 16×16 图块、2 为 8×16 ASCII。
+`SRC_ADDR` 位于 `+0x28`，接收源记录的完整 CPU MMIO 地址；`+0x2c/+0x30`
+分别为 ASCII 前景/背景色，使用 RGXB5515：R[15:11]、G[10:6]、X[5]、B[4:0]，
+X=0 透明，X=1 绘制。`+0x34 ERROR` 返回 0 成功、1 参数错误、2 填槽失败、3 执行响应错误。
+
+图块区每张记录占 160 字节，前 32 字节是 16 项 RGB565 调色板，随后 128 字节是
+4 bit 像素；索引 0 固定透明，其他索引使用这张图自己的颜色。6 KiB 可放 38 张。
+ASCII 区每个字模占 16 字节，每行最高位在左。GPU 直接读取、转换并填槽，
+原来的 256 字节工作区已移除。四块素材 BSRAM 的 CPU 访问优先于 GPU 读取。
+
+C 库提供 `GPU_Font_LoadTile()`、`GPU_Font_LoadASCII()`、`GPU_DrawTile()` 和
+`GPU_DrawASCII()` 及绘制函数的 Async 版本。完整参数说明在 `GPU.h`、`GPU_Font.h`，
+调用示例见 [软件与 RTL 文档](docs/PSRAM_GPU_SOFTWARE_AND_RTL.md)。
+`helloworld/main.c` 装载一个蘑菇图块及 B、O 字模，通过 CPU 读改写素材调色板实现循环变色。
+
+2026 年 12 月 3 日扩容版的 route 2 结果为 BSRAM 24/26、CLS 3885/4320，
+PSRAM 域 Fmax 83.504 MHz、CPU 域 40.951 MHz，内部 setup/hold 违例均为 0。
+本版已经通过引脚模型仿真与固件编译，尚未进行实板验证。
 
 ## UART TX MMIO
 

@@ -47,7 +47,7 @@ module tb_busManager;
     reg font_ready = 1'b0;
     wire [31:0] font_addr, font_wdata;
     wire [3:0] font_wstrb;
-    reg [31:0] font_rdata = 32'h464e_5431;
+    reg [31:0] font_rdata = 32'h464e_5432;
     wire gpucfg_valid, gpucfg_instr;
     reg gpucfg_ready = 1'b0;
     wire [31:0] gpucfg_addr, gpucfg_wdata;
@@ -168,6 +168,9 @@ module tb_busManager;
         check_route(32'h0300_2ffc, 8'b0000_0100, 32'hffc, psramtx_rdata);
         check_route(32'h0300_3000, 8'b0000_0010, 32'h0, font_rdata);
         check_route(32'h0300_3ffc, 8'b0000_0010, 32'hffc, font_rdata);
+        check_route(32'h0300_4000, 8'b0000_0010, 32'h1000, font_rdata);
+        check_route(32'h0300_5800, 8'b0000_0010, 32'h2800, font_rdata);
+        check_route(32'h0300_5ffc, 8'b0000_0010, 32'h2ffc, font_rdata);
         check_route(32'h0300_f000, 8'b0000_0001, 32'h0, gpucfg_rdata);
 
         // 旧的4 MiB直映射必须已经消失。

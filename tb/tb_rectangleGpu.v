@@ -48,6 +48,8 @@ module tb_rectangleGpu;
         .mmio_valid(mmio_valid), .mmio_ready(mmio_ready),
         .mmio_addr(mmio_addr), .mmio_wdata(mmio_wdata),
         .mmio_wstrb(mmio_wstrb), .mmio_rdata(mmio_rdata),
+        .font_read_ready(1'b0), .font_read_data(16'd0),
+        .font_read_data_valid(1'b0),
         .gpu_job_busy(gpu_job_busy),
         .gpu_req_valid(gpu_req_valid), .gpu_req_ready(gpu_req_ready),
         .gpu_req_write(gpu_req_write), .gpu_req_tag(gpu_req_tag),

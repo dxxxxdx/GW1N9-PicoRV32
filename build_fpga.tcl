@@ -30,5 +30,19 @@ set_option -route_option 2
 set_option -use_sspi_as_gpio 1
 
 run all
+
+# 成功构建后按北京时间归档，保留历史位流。
+set delivery_dir [file join $project_dir tools outputs]
+file mkdir $delivery_dir
+set delivery_stamp [clock format [clock seconds] -format "%Y%m%d_%H%M%S" -timezone ":Asia/Shanghai"]
+set delivery_path [file join $delivery_dir "GW1NR9_rv32_${delivery_stamp}.fs"]
+set delivery_index 0
+while {[file exists $delivery_path]} {
+    incr delivery_index
+    set delivery_path [file join $delivery_dir "GW1NR9_rv32_${delivery_stamp}_${delivery_index}.fs"]
+}
+file copy [file join $impl_dir pnr GW1NR9_rv32.fs] $delivery_path
+puts "Bitstream exported: $delivery_path"
+
 run close
 exit

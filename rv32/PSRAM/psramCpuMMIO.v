@@ -5,7 +5,10 @@
 
 // CPU 的 PSRAM 事务 MMIO 邮箱。CPU 不再直接寻址 4 MiB BACK 窗口；软件先
 // 写地址/数据/字节使能，再提交一条固定 4 字节请求。一次只允许一个 CPU
-// 请求在途，因此32位回包寄存器不会被后来的读取覆盖。
+// 请求在途，因此 32 bit 回包寄存器不会被后来的读取覆盖。
+// 本模块的 ready 仅确认一次 MMIO 寄存器访问；实际 PSRAM 完成必须轮询
+// STATUS.responseValid，并检查 RESPONSE.status。SUBMIT 后的 busy 表示从
+// CPU 邮箱到回包之间整条链仍被占用，不等于 TX 环或 PHY 当前是否忙。
 module psramCpuMMIO (
     input  wire        clk,
     input  wire        phy_clk,
@@ -56,6 +59,12 @@ module psramCpuMMIO (
     localparam [31:0] MMIO_MAGIC = 32'h5052_5131; // ASCII "PRQ1"
 
     // ------------------------------------------------------------- CPU clock
+    // 寄存器偏移（每项 4 字节）：0 MAGIC、1 STATUS、2 ADDRESS、
+    // 3 WRITE_DATA、4 WRITE_STROBE、5 COMMAND、6 READ_DATA、
+    // 7 RESPONSE、8 LEVELS。COMMAND[0] 提交，[1] 写方向，
+    // [2] 清 responseValid，[3] 清错误粘滞位。
+    // addressReg 等是可由软件继续改写的配置寄存器；mailbox* 是 SUBMIT
+    // 时拍下的快照，在本次回包之前保持不变，供 PHY 域安全读取。
     reg [21:0] addressReg;
     reg [31:0] writeDataReg;
     reg [ 3:0] writeStrobeReg;
@@ -95,6 +104,9 @@ module psramCpuMMIO (
     wire commandClearResponse = mmio_wdata[2];
     wire commandClearErrors = mmio_wdata[3];
 
+    // 单比特 toggle 经两级触发器同步，多位结果靠“发送端保持不变直到下一笔”
+    // 的邮箱协议跨域；不是把 32 bit 数据逐位独立同步。TX/RX level 仅用于
+    // 状态显示，逐位同步的瞬时读数不参与事务正确性判断。
     always @(posedge clk) begin
         mmio_ready <= 1'b0;
         responseMetaCpu <= responseTogglePhy;
@@ -157,6 +169,7 @@ module psramCpuMMIO (
                 requestBusyCpu <= 1'b0;
             end
 
+            // mmio_valid 若保持数拍，只应应答一次；撤销后才允许下一次访问。
             if (mmio_valid && !mmioSeen) begin
                 mmioSeen <= 1'b1;
                 mmio_ready <= 1'b1;
@@ -183,6 +196,8 @@ module psramCpuMMIO (
                                 clearToggleCpu <= ~clearToggleCpu;
                             end
                             if (commandSubmit) begin
+                                // 已有在途事务或上次回包未清除时禁止覆盖邮箱。
+                                // 无法提交会置 overflow；软件应先处理旧回包。
                                 if (!requestBusyCpu && !responseValidCpu &&
                                     initSyncCpu) begin
                                     mailboxWrite <= commandWrite;
@@ -208,6 +223,8 @@ module psramCpuMMIO (
         end
     end
 
+    // STATUS 低位依次是 busy/responseValid/overflow/timeout；中间
+    // 带 TX/RX level，高位携带最近一次响应状态。LEVELS 另含 initDone。
     always @* begin
         case (mmio_addr[5:2])
             4'd0: mmio_rdata = MMIO_MAGIC;
@@ -251,6 +268,9 @@ module psramCpuMMIO (
                                            writeBeat == 2'd1;
     assign cpu_rsp_ready = phyState == P_WAIT;
 
+    // 物理侧按 16 bit、偶地址对齐传输。偶地址的 4 字节占两组 16 bit；
+    // 奇地址占三组，首尾被掩码保护。w_mask 的 1 表示不写，故要对软件
+    // writeStrobe 的“1 表示写”取反。这里仅整理载荷，不直接驱动 PHY。
     always @* begin
         cpu_w_data = 16'd0;
         cpu_w_mask = 2'b11;
@@ -280,6 +300,9 @@ module psramCpuMMIO (
         end
     end
 
+    // PHY 域先看到同步后的请求 toggle，再读保持稳定的 mailbox* 快照。
+    // P_REQ 的 ready 只表示 ingress 已收下描述符；P_DATA 送完写载荷后
+    // 仍须进入 P_WAIT，直到 RX 分发器返回同一事务的最终完成。
     always @(posedge phy_clk) begin
         reqMetaPhy <= requestToggleCpu;
         reqSyncPhy <= reqMetaPhy;
@@ -346,6 +369,8 @@ module psramCpuMMIO (
                 end
 
                 P_WAIT: begin
+                    // submit_error 是入口填帧失败；正常路径必须等响应帧，
+                    // 不能把 cpu_submit_done（TX commit）误当物理完成。
                     if (cpu_submit_error) begin
                         responseDataPhy <= 32'd0;
                         responseStatusPhy <= `PSRAM_STATUS_ABORTED;

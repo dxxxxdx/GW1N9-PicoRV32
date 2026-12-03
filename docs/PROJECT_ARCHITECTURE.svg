@@ -1,0 +1,357 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="3100" height="2090" viewBox="0 0 3100 2090" role="img"
+     aria-labelledby="diagramTitle diagramDesc">
+  <title id="diagramTitle">GW1NR9 RISC-V 项目当前硬件与软件关系图</title>
+  <desc id="diagramDesc">从固件 UART 下载、PicoRV32 总线、GPU 与 PSRAM 事务环，到双 die PHY 和 HDMI 输出的当前顶层连接。虚线表示尚未接通的字模 GPU 端口。</desc>
+  <defs>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#2871d5"/>
+    </marker>
+    <marker id="arrowOrange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#dd7427"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#16866c"/>
+    </marker>
+    <marker id="arrowPurple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#7b58bd"/>
+    </marker>
+    <style>
+      svg { background: #f8fbff; font-family: "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif; }
+      .title { font-size: 42px; font-weight: 750; fill: #17243b; }
+      .subtitle { font-size: 20px; fill: #53657f; }
+      .section { fill: #ffffff; stroke: #d9e3f1; stroke-width: 2; }
+      .sectionTitle { font-size: 27px; font-weight: 700; fill: #263950; }
+      .box { stroke-width: 2.4; rx: 18; }
+      .blueBox { fill: #eaf3ff; stroke: #6b9fe7; }
+      .orangeBox { fill: #fff2e5; stroke: #e8a05b; }
+      .greenBox { fill: #e5f7f0; stroke: #59ad92; }
+      .purpleBox { fill: #f0eafb; stroke: #aa8bd8; }
+      .grayBox { fill: #f1f5f9; stroke: #afbdcc; }
+      .fabricBoundary { fill: none; stroke: #e8a05b; stroke-width: 2; stroke-dasharray: 10 8; }
+      .boxTitle { font-size: 25px; font-weight: 700; fill: #17243b; }
+      .boxText { font-size: 19px; fill: #34465f; }
+      .boxPath { font-size: 16px; fill: #60728b; }
+      .mapHead { font-size: 22px; font-weight: 700; fill: #1b477f; }
+      .mapLine { font-size: 19px; fill: #34465f; }
+      .note { font-size: 18px; fill: #5d6f87; }
+      .edgeBlue { fill: none; stroke: #2871d5; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrowBlue); }
+      .edgeOrange { fill: none; stroke: #dd7427; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrowOrange); }
+      .edgeGreen { fill: none; stroke: #16866c; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrowGreen); }
+      .edgePurple { fill: none; stroke: #7b58bd; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrowPurple); }
+      .edgeDashed { fill: none; stroke: #8493a8; stroke-width: 3.5; stroke-dasharray: 11 9; }
+      .edgeLabel { font-size: 17px; font-weight: 650; paint-order: stroke; stroke: #f8fbff; stroke-width: 7; }
+      a:hover .box { stroke-width: 4; filter: brightness(0.98); }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="3100" height="2090" fill="#f8fbff"/>
+  <text class="title" x="70" y="64">GW1NR9 RISC-V · 当前项目总览</text>
+  <text class="subtitle" x="72" y="99">以 rv32/rv32top.v 实际例化为准；框内文件名可点击。粗箭头是运行时流向，灰色虚线表示当前未接通。</text>
+  <line x1="1760" y1="52" x2="1815" y2="52" class="edgeBlue"/>
+  <text class="note" x="1830" y="59">CPU 总线 / MMIO</text>
+  <line x1="2070" y1="52" x2="2125" y2="52" class="edgeOrange"/>
+  <text class="note" x="2140" y="59">BACK 事务</text>
+  <line x1="2370" y1="52" x2="2425" y2="52" class="edgeGreen"/>
+  <text class="note" x="2440" y="59">FRONT / HDMI</text>
+  <line x1="2680" y1="52" x2="2735" y2="52" class="edgePurple"/>
+  <text class="note" x="2750" y="59">PHY / 控制</text>
+
+  <!-- ① 上电、加载、软核与 CPU 总线 -->
+  <rect class="section" x="40" y="130" width="3020" height="440" rx="25"/>
+  <text class="sectionTitle" x="72" y="171">① 上电、UART 装载与 PicoRV32 原生总线　·　sysClk 40 MHz</text>
+
+  <path class="edgeBlue" d="M445 278 H485"/>
+  <path class="edgeBlue" d="M815 278 H855"/>
+  <path class="edgeBlue" d="M1195 278 H1235"/>
+  <path class="edgeBlue" d="M1575 278 H1615"/>
+  <path class="edgeBlue" d="M1955 278 H1995"/>
+  <text class="edgeLabel" fill="#2871d5" x="1579" y="251">mem_*</text>
+  <text class="edgeLabel" fill="#2871d5" x="806" y="251">写入</text>
+  <text class="edgeLabel" fill="#2871d5" x="1176" y="251">取指</text>
+
+  <a xlink:href="../helloworld/main.c">
+    <title>helloworld/main.c；hostutil/include；tools/uart_loader_gui.py</title>
+    <rect class="box blueBox" x="75" y="205" width="370" height="145"/>
+    <text class="boxTitle" x="97" y="245">固件 / 主机下载</text>
+    <text class="boxText" x="97" y="278">helloworld.bin → UART RX</text>
+    <text class="boxPath" x="97" y="310">helloworld/main.c · hostutil/</text>
+    <text class="boxPath" x="97" y="333">tools/uart_loader_gui.py</text>
+  </a>
+  <a xlink:href="../rv32/busMember/UARTRX.v">
+    <rect class="box blueBox" x="485" y="205" width="330" height="145"/>
+    <text class="boxTitle" x="507" y="245">UARTRX + 装载器</text>
+    <text class="boxText" x="507" y="278">裸字节流；START 后放行 CPU</text>
+    <text class="boxPath" x="507" y="319">UARTRX.v / rv32top.v</text>
+  </a>
+  <a xlink:href="../rv32/busMember/uartProgramMemory.v">
+    <rect class="box blueBox" x="855" y="205" width="340" height="145"/>
+    <text class="boxTitle" x="877" y="245">程序 RAM · 16 KiB</text>
+    <text class="boxText" x="877" y="278">UART 写入；CPU 经总线取指</text>
+    <text class="boxPath" x="877" y="319">uartProgramMemory.v</text>
+  </a>
+  <a xlink:href="../rv32/picorv32/picorv32.v">
+    <rect class="box blueBox" x="1235" y="205" width="340" height="145"/>
+    <text class="boxTitle" x="1257" y="245">PicoRV32 CPU</text>
+    <text class="boxText" x="1257" y="278">原生 mem_valid / ready 总线</text>
+    <text class="boxPath" x="1257" y="319">picorv32/picorv32.v</text>
+  </a>
+  <a xlink:href="../rv32/busMember/busManager.v">
+    <rect class="box blueBox" x="1615" y="205" width="340" height="145"/>
+    <text class="boxTitle" x="1637" y="245">busManager</text>
+    <text class="boxText" x="1637" y="278">地址译码、从设备握手</text>
+    <text class="boxPath" x="1637" y="319">busMember/busManager.v</text>
+  </a>
+
+  <a xlink:href="../rv32/gowin_rpll.v">
+    <rect class="box purpleBox" x="75" y="390" width="370" height="140"/>
+    <text class="boxTitle" x="97" y="430">50 MHz 晶振 → rPLL</text>
+    <text class="boxText" x="97" y="463">CPU 40 MHz · PHY 80 MHz</text>
+    <text class="boxPath" x="97" y="502">gowin_rpll.v · PSRAM CK 相位</text>
+  </a>
+  <a xlink:href="../rv32/miscmodule/ButtonDebounce.v">
+    <rect class="box grayBox" x="485" y="390" width="330" height="140"/>
+    <text class="boxTitle" x="507" y="430">RESET / START / IRQ</text>
+    <text class="boxText" x="507" y="463">按键消抖；IRQ 接 CPU bit 3</text>
+    <text class="boxPath" x="507" y="502">ButtonDebounce.v · rv32top.v</text>
+  </a>
+  <a xlink:href="../rv32/busMember/UARTTX_MMIO.v">
+    <rect class="box blueBox" x="855" y="390" width="340" height="140"/>
+    <text class="boxTitle" x="877" y="430">UART TX MMIO</text>
+    <text class="boxText" x="877" y="463">软件日志 → uartTx 引脚</text>
+    <text class="boxPath" x="877" y="502">UARTTX_MMIO.v + UARTTX.v</text>
+  </a>
+  <a xlink:href="../rv32/busMember/rv32RegisterRam.v">
+    <rect class="box blueBox" x="1235" y="390" width="340" height="140"/>
+    <text class="boxTitle" x="1257" y="430">数据 RAM · 16 KiB</text>
+    <text class="boxText" x="1257" y="463">栈 / 普通软件数据</text>
+    <text class="boxPath" x="1257" y="502">rv32RegisterRam.v</text>
+  </a>
+
+  <a xlink:href="../rv32/busMember/busManager.v">
+    <rect class="box blueBox" x="1995" y="205" width="1030" height="325"/>
+    <text class="mapHead" x="2025" y="246">CPU 字节地址空间 → 当前从设备</text>
+    <text class="mapLine" x="2025" y="291">0000_0000　程序 RAM</text>
+    <text class="mapLine" x="2025" y="334">0000_4000　数据 RAM</text>
+    <text class="mapLine" x="2025" y="377">0100_0000　UART TX MMIO</text>
+    <text class="mapLine" x="2025" y="420">0300_0000　HPS / HDMI 配置</text>
+    <text class="mapLine" x="2535" y="291">0300_1000　换帧控制</text>
+    <text class="mapLine" x="2535" y="334">0300_2000　CPU 事务邮箱</text>
+    <text class="mapLine" x="2535" y="377">0300_3000　字模 BSRAM</text>
+    <text class="mapLine" x="2535" y="420">0300_F000　矩形 GPU</text>
+    <text class="boxPath" x="2025" y="492">每个 0x0300_x000 页面各占 4 KiB；GPU 显存写入不经 CPU MMIO 总线。</text>
+  </a>
+
+  <!-- ② BACK 事务、帧环、Switcher 与双 PHY -->
+  <rect class="section" x="40" y="600" width="3020" height="720" rx="25"/>
+  <text class="sectionTitle" x="72" y="643">② CPU / GPU 访问当前 BACK　→　事务环　→　PSRAM；读回与完成沿下排返回</text>
+  <text class="note" x="2450" y="643">psramSubsystem.v 包住后端、Switcher 和双 PHY</text>
+  <path class="fabricBoundary" d="M477 690 H2005 V1225 H1295 V975 H477 Z"/>
+  <a xlink:href="../rv32/PSRAM/psramBackFabric.v">
+    <text class="note" x="1640" y="680">psramBackFabric.v：事务槽连接层 ↗</text>
+  </a>
+
+  <!-- 请求、物理命令与回包：连线先绘制，模块框置于其上方。 -->
+  <path class="edgeOrange" d="M455 790 H470 V675 H915 V792 H940"/>
+  <path class="edgeOrange" d="M875 815 H940"/>
+  <path class="edgeOrange" d="M1270 815 H1310"/>
+  <path class="edgeOrange" d="M1585 815 H1630"/>
+  <path class="edgeOrange" d="M1980 815 H2090"/>
+  <path class="edgeOrange" d="M1805 935 V1000"/>
+  <path class="edgeOrange" d="M1630 1102 H1585"/>
+  <path class="edgeOrange" d="M1310 1064 H910 V852 H875"/>
+  <path class="edgeOrange" d="M910 970 H470 V852 H455"/>
+  <text class="edgeLabel" fill="#dd7427" x="570" y="684">GPU 请求 + RGB565 数据</text>
+  <text class="edgeLabel" fill="#dd7427" x="1134" y="989">CPU / GPU 完成回包</text>
+
+  <path class="edgePurple" d="M2445 836 H2530"/>
+  <path class="edgePurple" d="M2530 866 H2445"/>
+  <path class="edgePurple" d="M2445 1005 H2530"/>
+  <path class="edgePurple" d="M2530 1040 H2445"/>
+  <path class="edgePurple" d="M875 1114 H910 V1250 H2265 V1070"/>
+  <text class="edgeLabel" fill="#7b58bd" x="1530" y="1241">换帧请求 / 等待 BACK 排空</text>
+
+  <path class="edgeDashed" d="M265 1000 V935"/>
+  <line x1="251" y1="961" x2="279" y2="985" stroke="#8493a8" stroke-width="4"/>
+  <line x1="279" y1="961" x2="251" y2="985" stroke="#8493a8" stroke-width="4"/>
+  <text class="edgeLabel" fill="#687a90" x="297" y="975">字模 GPU 端口当前未接</text>
+
+  <a xlink:href="../rv32/GPU/rectangleGpu.v">
+    <rect class="box orangeBox" x="75" y="700" width="380" height="235"/>
+    <text class="boxTitle" x="97" y="741">矩形 GPU</text>
+    <text class="boxText" x="97" y="779">MMIO：X/Y/宽/高/颜色/START</text>
+    <text class="boxText" x="97" y="810">输出：gpu_req_* + gpu_w_*</text>
+    <text class="boxText" x="97" y="841">每笔最多 128 字节；等回包再续</text>
+    <text class="boxText" x="97" y="872">job_busy 供换帧屏障使用</text>
+    <text class="boxPath" x="97" y="914">GPU/rectangleGpu.v · 0x0300_F000</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramCpuMMIO.v">
+    <rect class="box orangeBox" x="495" y="700" width="380" height="235"/>
+    <text class="boxTitle" x="517" y="741">CPU PSRAM 事务邮箱</text>
+    <text class="boxText" x="517" y="779">CPU 4 字节请求；一次一笔</text>
+    <text class="boxText" x="517" y="810">40→80 MHz toggle CDC</text>
+    <text class="boxText" x="517" y="841">responseValid 才是完成</text>
+    <text class="boxPath" x="517" y="914">PSRAM/psramCpuMMIO.v · 0x0300_2000</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramRequestIngress.v">
+    <rect class="box orangeBox" x="940" y="700" width="330" height="235"/>
+    <text class="boxTitle" x="962" y="741">RequestIngress</text>
+    <text class="boxText" x="962" y="779">CPU / GPU 请求轮转</text>
+    <text class="boxText" x="962" y="810">预留、填头与载荷、commit</text>
+    <text class="boxText" x="962" y="841">一次只让一方填槽</text>
+    <text class="boxPath" x="962" y="914">PSRAM/psramRequestIngress.v</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramTxRing.v">
+    <rect class="box orangeBox" x="1310" y="700" width="275" height="235"/>
+    <text class="boxTitle" x="1332" y="741">TX 请求环</text>
+    <text class="boxText" x="1332" y="779">8 槽 × 128 × 18 bit</text>
+    <text class="boxText" x="1332" y="810">仅 commit 后可见</text>
+    <text class="boxText" x="1332" y="841">一块 SDPX9B BSRAM</text>
+    <text class="boxPath" x="1332" y="914">PSRAM/psramTxRing.v</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramTransactionEngine.v">
+    <rect class="box orangeBox" x="1630" y="700" width="350" height="235"/>
+    <text class="boxTitle" x="1652" y="741">TransactionEngine</text>
+    <text class="boxText" x="1652" y="779">先预留 RX；读 TX 描述符</text>
+    <text class="boxText" x="1652" y="810">拆成 ≤128 字节物理 burst</text>
+    <text class="boxText" x="1652" y="841">汇集读数据 / 生成回包</text>
+    <text class="boxPath" x="1652" y="914">PSRAM/psramTransactionEngine.v</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramSwitcher.v">
+    <rect class="box purpleBox" x="2090" y="790" width="355" height="280"/>
+    <text class="boxTitle" x="2112" y="835">Switcher</text>
+    <text class="boxText" x="2112" y="874">BACK → 当前后台 die</text>
+    <text class="boxText" x="2112" y="905">FRONT → 当前显示 die</text>
+    <text class="boxText" x="2112" y="936">写数据近 PHY 缓冲</text>
+    <text class="boxText" x="2112" y="967">GPU 完成 + 帧末 + PHY 空闲</text>
+    <text class="boxText" x="2112" y="998">满足后才翻转 FRONT/BACK</text>
+    <text class="boxPath" x="2112" y="1046">PSRAM/psramSwitcher.v</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramPhy.v">
+    <rect class="box purpleBox" x="2530" y="700" width="490" height="190"/>
+    <text class="boxTitle" x="2554" y="743">CommandPipe 0 → PHY 0 → die 0</text>
+    <text class="boxText" x="2554" y="779">独立 4 MiB × x8；DQ 双沿拼 16 bit</text>
+    <text class="boxText" x="2554" y="810">CA / RWDS / CK / CS# / RESET#</text>
+    <text class="boxPath" x="2554" y="858">psramSubsystem.v + psramPhy.v</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramPhy.v">
+    <rect class="box purpleBox" x="2530" y="950" width="490" height="190"/>
+    <text class="boxTitle" x="2554" y="993">CommandPipe 1 → PHY 1 → die 1</text>
+    <text class="boxText" x="2554" y="1029">独立 4 MiB × x8；DQ 双沿拼 16 bit</text>
+    <text class="boxText" x="2554" y="1060">复位时 FRONT=die1，BACK=die0</text>
+    <text class="boxPath" x="2554" y="1108">psramSubsystem.v + psramPhy.v</text>
+  </a>
+
+  <a xlink:href="../rv32/GPU/gpuFontMemory.v">
+    <rect class="box grayBox" x="75" y="1000" width="380" height="210"/>
+    <text class="boxTitle" x="97" y="1042">GPU 字模 BSRAM</text>
+    <text class="boxText" x="97" y="1080">CPU 可读写 1792 字节</text>
+    <text class="boxText" x="97" y="1111">余 256 字节留 GPU scratch</text>
+    <text class="boxText" x="97" y="1142">GPU 读写口当前绑空闲</text>
+    <text class="boxPath" x="97" y="1183">GPU/gpuFontMemory.v · 0x0300_3000</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramSubsystem.v">
+    <rect class="box purpleBox" x="495" y="1000" width="380" height="210"/>
+    <text class="boxTitle" x="517" y="1042">HPS 配置 / SWAP MMIO</text>
+    <text class="boxText" x="517" y="1080">初始化状态、HDMI enable</text>
+    <text class="boxText" x="517" y="1111">CR0 直读绕过事务环</text>
+    <text class="boxText" x="517" y="1142">交换请求由 Switcher 等帧末</text>
+    <text class="boxPath" x="517" y="1183">PSRAM/psramSubsystem.v</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramResponseDispatcher.v">
+    <rect class="box orangeBox" x="1310" y="1000" width="275" height="210"/>
+    <text class="boxTitle" x="1332" y="1042">ResponseDispatcher</text>
+    <text class="boxText" x="1332" y="1080">按 source/tag 分发</text>
+    <text class="boxText" x="1332" y="1111">CPU 拼 32 bit</text>
+    <text class="boxText" x="1332" y="1142">GPU 流式回包</text>
+    <text class="boxPath" x="1332" y="1183">psramResponseDispatcher.v</text>
+  </a>
+  <a xlink:href="../rv32/PSRAM/psramRxRing.v">
+    <rect class="box orangeBox" x="1630" y="1000" width="350" height="210"/>
+    <text class="boxTitle" x="1652" y="1042">RX 完成环</text>
+    <text class="boxText" x="1652" y="1080">8 槽 × 128 × 18 bit</text>
+    <text class="boxText" x="1652" y="1111">状态头 + 可选 16 bit 读载荷</text>
+    <text class="boxText" x="1652" y="1142">完成后 commit / 消费后 pop</text>
+    <text class="boxPath" x="1652" y="1183">PSRAM/psramRxRing.v</text>
+  </a>
+
+  <!-- ③ HDMI FRONT 直读；两条绿色线接入上方 Switcher。 -->
+  <rect class="section" x="40" y="1350" width="3020" height="345" rx="25"/>
+  <text class="sectionTitle" x="72" y="1392">③ HDMI 直接读取 FRONT　·　不经过 CPU/GPU 的 TX/RX 事务环</text>
+  <path class="edgeGreen" d="M900 1430 V1365 H2290 V1070"/>
+  <path class="edgeGreen" d="M2250 1070 V1335 H780 V1430"/>
+  <text class="edgeLabel" fill="#16866c" x="1120" y="1327">FRONT：16 bit 读数据 / done</text>
+  <text class="edgeLabel" fill="#16866c" x="1240" y="1381">FRONT：读命令</text>
+  <path class="edgeGreen" d="M1120 1534 H1180"/>
+  <path class="edgeGreen" d="M1580 1534 H1640"/>
+  <path class="edgeGreen" d="M2160 1534 H2220"/>
+  <path class="edgePurple" d="M440 1615 V1655 H1900 V1625"/>
+  <text class="edgeLabel" fill="#7b58bd" x="882" y="1650">25.33 MHz 像素时钟 / 126.67 MHz 串行时钟</text>
+
+  <a xlink:href="../rv32/HDMI/hdmiClock.v">
+    <rect class="box purpleBox" x="75" y="1430" width="365" height="195"/>
+    <text class="boxTitle" x="97" y="1473">hdmiClock</text>
+    <text class="boxText" x="97" y="1510">40 MHz 输入 → HDMI PLL</text>
+    <text class="boxText" x="97" y="1541">像素 25.33 / 串行 126.67 MHz</text>
+    <text class="boxPath" x="97" y="1592">HDMI/hdmiClock.v</text>
+  </a>
+  <a xlink:href="../rv32/HDMI/psramHdmiReader.v">
+    <rect class="box greenBox" x="560" y="1430" width="560" height="195"/>
+    <text class="boxTitle" x="583" y="1473">psramHdmiReader · FRONT DMA</text>
+    <text class="boxText" x="583" y="1510">80 MHz 域发 ≤64 像素读 burst</text>
+    <text class="boxText" x="583" y="1541">预留 FIFO 空间；收到 r_valid 立即写</text>
+    <text class="boxPath" x="583" y="1592">HDMI/psramHdmiReader.v</text>
+  </a>
+  <a xlink:href="../rv32/HDMI/psramHdmiReader.v">
+    <rect class="box greenBox" x="1180" y="1430" width="400" height="195"/>
+    <text class="boxTitle" x="1203" y="1473">psramHdmiAsyncFifo</text>
+    <text class="boxText" x="1203" y="1510">512 × 16 bit BSRAM FIFO</text>
+    <text class="boxText" x="1203" y="1541">80 → 25.33 MHz 跨域</text>
+    <text class="boxPath" x="1203" y="1592">定义于 psramHdmiReader.v</text>
+  </a>
+  <a xlink:href="../rv32/HDMI/hdmiTx.v">
+    <rect class="box greenBox" x="1640" y="1430" width="520" height="195"/>
+    <text class="boxTitle" x="1663" y="1473">hdmiTx + hdmiTmdsEncoder</text>
+    <text class="boxText" x="1663" y="1510">640×480 RGB565 → RGB888</text>
+    <text class="boxText" x="1663" y="1541">TMDS 编码 → OSER10 串化</text>
+    <text class="boxPath" x="1663" y="1592">HDMI/hdmiTx.v · hdmiTmdsEncoder.v</text>
+  </a>
+  <rect class="box greenBox" x="2220" y="1430" width="800" height="195"/>
+  <text class="boxTitle" x="2243" y="1473">ELVDS 输出 → HDMI 显示器</text>
+  <text class="boxText" x="2243" y="1510">TMDS clock ±、三对 data ±</text>
+  <text class="boxText" x="2243" y="1541">帧末 frame_done 回 Switcher，供双缓冲交换</text>
+  <text class="boxPath" x="2243" y="1592">物理输出引脚由 rv32top.v / picorv32-1N9.cst 连接</text>
+
+  <!-- ④ 非运行时文件导航。 -->
+  <rect class="section" x="40" y="1725" width="3020" height="325" rx="25"/>
+  <text class="sectionTitle" x="72" y="1768">④ 找代码与构建验证　·　下面这些是文件导航，不是运行时数据通路</text>
+  <a xlink:href="../rv32/rv32top.v">
+    <rect class="box grayBox" x="75" y="1805" width="680" height="205"/>
+    <text class="boxTitle" x="98" y="1848">先看三个入口</text>
+    <text class="boxText" x="98" y="1886">rv32/rv32top.v：所有当前实例与连线</text>
+    <text class="boxText" x="98" y="1918">rv32/busMember/busManager.v：地址页</text>
+    <text class="boxText" x="98" y="1950">rv32/PSRAM/psramSubsystem.v：双 die 顶层</text>
+  </a>
+  <a xlink:href="../hostutil/include/GPU.h">
+    <rect class="box grayBox" x="790" y="1805" width="680" height="205"/>
+    <text class="boxTitle" x="813" y="1848">固件调用与烧录</text>
+    <text class="boxText" x="813" y="1886">helloworld/main.c：板上演示 / 读回测试</text>
+    <text class="boxText" x="813" y="1918">hostutil/include/：GPU、PSRAM、HDMI API</text>
+    <text class="boxText" x="813" y="1950">tools/uart_loader_gui.py：UART 下载</text>
+  </a>
+  <a xlink:href="../GW1NR9_rv32.gprj">
+    <rect class="box grayBox" x="1505" y="1805" width="680" height="205"/>
+    <text class="boxTitle" x="1528" y="1848">位流工程</text>
+    <text class="boxText" x="1528" y="1886">GW1NR9_rv32.gprj / build_fpga.tcl</text>
+    <text class="boxText" x="1528" y="1918">picorv32-1N9.cst / .sdc：引脚与时序</text>
+    <text class="boxText" x="1528" y="1950">impl/pnr/GW1NR9_rv32.fs：位流产物</text>
+  </a>
+  <a xlink:href="../tb/README.md">
+    <rect class="box grayBox" x="2220" y="1805" width="800" height="205"/>
+    <text class="boxTitle" x="2243" y="1848">仿真与非当前顶层</text>
+    <text class="boxText" x="2243" y="1886">tb/run_current.sh + tb/*：模块 / PSRAM 引脚模型</text>
+    <text class="boxText" x="2243" y="1918">legacy/、PSRAMReadTest/、testpsram/：历史或独立工程</text>
+    <text class="boxText" x="2243" y="1950">不属于本图所示 rv32top 运行时实例</text>
+  </a>
+</svg>
