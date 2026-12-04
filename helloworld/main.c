@@ -4,6 +4,8 @@
 #include "GPU_Font.h"
 #include "UART.h"
 #include "IRQ.h"
+#include "FlashSelfTest.h"
+#include "FirmwareLog.h"
 
 #define SWAP_TIMEOUT       1000000u
 #define COLOR_BACKGROUND    0x001fu /* RGB565 蓝色 */
@@ -61,10 +63,12 @@ static uint32_t oldValid[2];
 
 static void halt_demo(const char *reason)
 {
-    UART_CStr(reason);
-    UART_CStr(" GPU ERROR=0x");
-    UART_Hex32(GPU_GetError());
-    UART_CStr("\r\n");
+    FIRMWARE_LOG(
+        UART_CStr(reason);
+        UART_CStr(" GPU ERROR=0x");
+        UART_Hex32(GPU_GetError());
+        UART_CStr("\r\n")
+    );
     for (;;) {}
 }
 
@@ -161,8 +165,13 @@ int main(void)
     uint32_t phase = 1;
     uint32_t colorPhase = 1;
 
-    IRQ_Init(); /* 保持所有中断屏蔽，不运行按键中断测试。 */
-    UART_CStr("\r\nBOB mushroom: blue background, circular orbit, palette cycling\r\n");
+    /* UART-only Flash self-test runs first; the existing screen demo follows. */
+    if (FlashSelfTest_Run() < 0) {
+        /* UART tests are complete. Leave the screen demo stopped when its
+         * assets are absent or the hardware state is unsafe. */
+        for (;;) { }
+    }
+    FIRMWARE_LOG(UART_CStr("BOB mushroom: blue background, circular orbit, palette cycling\r\n"));
     if (GPU_FONT_MAGIC_REG != GPU_FONT_MAGIC_EXPECTED ||
         GPU_MAGIC_REG != GPU_MAGIC_EXPECTED)
         halt_demo("GPU asset interface mismatch");
@@ -177,7 +186,7 @@ int main(void)
             halt_demo("Initial frame failed");
     }
     HDMI_PSRAM_Enable();
-    UART_CStr("BOB animation running\r\n");
+    FIRMWARE_LOG(UART_CStr("BOB animation running\r\n"));
     for (;;) {
         if (!draw_frame(phase, colorPhase)) halt_demo("Animation draw failed");
         if (!SwapController_SwapAtHDMIFrame(SWAP_TIMEOUT))

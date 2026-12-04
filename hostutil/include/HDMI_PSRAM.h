@@ -1,9 +1,12 @@
 /*
+ * @file HDMI_PSRAM.h
  * HDMI 帧缓冲与片内 PSRAM 软件接口。
  *
  * 芯片内有两颗物理 4 MiB PSRAM die。HDMI独占FRONT，CPU/GPU对BACK的
  * 访问由事务环调度。CPU没有4 MiB直接映射窗口；读写数据应使用
  * PSRAM_Queue.h，交换FRONT/BACK应使用SwapController.h。
+ * 启动顺序为：等待 PHY 就绪，在 HDMI 关闭时分别初始化两颗 die 的帧缓冲，
+ * 最后 Enable；运行中的换页使用真实帧边界，避免显示未画完的 BACK。
  */
 #ifndef GW1NR9_RV32_HDMI_PSRAM_H
 #define GW1NR9_RV32_HDMI_PSRAM_H
@@ -18,7 +21,7 @@
 /*
  * HDMI/PSRAM 配置页：0x0300_0000..0x0300_0fff。
  *
- * +0x00 TIMING     R/W 临时整拍定标：[3:0]读采样延时，[7:4]写发射延时。
+ * +0x00 TIMING     R/W 历史定标值：[3:0]readTap，[7:4]writeTap；当前 PHY 不使用。
  * +0x04 STATUS     R   同步到 CPU 时钟域的实时状态；各位定义见下方。
  * +0x08 CR0_CTRL   R/W bit0为诊断忙；写bit0=1触发一次CR0读取，bit1选择die。
  * +0x0c MAGIC      R   页面/版本魔数 0x48505341，即 ASCII "HPSA"。
@@ -60,24 +63,38 @@
 /* HDMI_PSRAM_CTRL_REG 位定义。 */
 #define HDMI_PSRAM_ENABLE          (1u << 0) /* 1：启用 HDMI 读帧与输出 */
 
-/* 仅当两颗物理 die 都完成上电初始化后返回非零。 */
+/** 读取两颗物理 die 的初始化状态，均完成时返回非零；不等待，也不代表事务通路空闲。 */
 int HDMI_PSRAM_Ready(void);
 
 /*
  * 忙等到 HDMI_PSRAM_Ready() 成立，并返回轮询循环次数。本函数故意不设超时；
- * 返回值只是循环次数，不是微秒数。
+ * 返回值只是循环次数，不是微秒数，uint32_t 溢出会回绕；就绪时立即调用返回0。
  */
 uint32_t HDMI_PSRAM_WaitReady(void);
 
-/* 开启 HDMI 帧缓冲读取；调用前应先初始化两颗物理 die 上的帧缓冲。 */
+/**
+ * 开启 HDMI 帧缓冲读取和输出，不清屏、不交换映射，也不等待第一帧显示完成。
+ * 调用前应先初始化两颗物理 die 上的帧缓冲，确保首个 FRONT 已有有效图像。
+ */
 void HDMI_PSRAM_Enable(void);
 
-/* 临时定标接口：设置写发射与读采样起点的整拍延迟档位。 */
+/**
+ * 写历史定标寄存器，writeTap/readTap 各保留低4位，写入后可由 getter 读回。
+ * 当前 PHY 未使用这两个输入，修改它们不会改变实际采样、发射时序或固定 CK 相位。
+ */
 void HDMI_PSRAM_SetTimingTaps(uint32_t writeTap, uint32_t readTap);
+/** 返回寄存器中保存的 writeTap（0..15），不是实际时序测量结果。 */
 uint32_t HDMI_PSRAM_GetWriteTap(void);
+/** 返回寄存器中保存的 readTap（0..15），不是实际时序测量结果。 */
 uint32_t HDMI_PSRAM_GetReadTap(void);
 
-/* 绕过事务环直接读取指定物理die的CR0，用于上电诊断。 */
+/**
+ * 等待前次诊断结束，提交指定物理 die 的直接 CR0 读，再阻塞等待本次结果。
+ * @param die 只使用低1位，0/1为物理芯片编号，与逻辑 FRONT/BACK 无关。
+ * @return 最近一次16位 CR0 样本，零扩展为uint32_t；没有额外成功/失败标志。
+ * 两次忙等待均无软件超时。适合 PHY 初始化后、显示和绘制空闲时使用。
+ * 诊断绕过 CPU/GPU 事务环，CR0 正确不能证明帧缓冲或事务环读写正确。
+ */
 uint32_t HDMI_PSRAM_ReadCR0(uint32_t die);
 
 #endif /* GW1NR9_RV32_HDMI_PSRAM_H */

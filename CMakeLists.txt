@@ -73,12 +73,29 @@ set(LINKER_SCRIPT
     "${CMAKE_CURRENT_SOURCE_DIR}/hostutil/dxxdx_start_ld/dxxdxLink.ld")
 set(FIRMWARE_MAP "${CMAKE_CURRENT_BINARY_DIR}/helloworld.map")
 set(FIRMWARE_BIN "${CMAKE_CURRENT_BINARY_DIR}/helloworld.bin")
+set(FLASH_BIN "${CMAKE_CURRENT_BINARY_DIR}/helloworld_flash.bin")
 set(FIRMWARE_ASM "${CMAKE_CURRENT_BINARY_DIR}/helloworld.asm")
+set(FIRMWARE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+# Refresh the embedded version for every build, including incremental builds.
+add_custom_target(firmware_version
+    COMMAND "${CMAKE_COMMAND}"
+            "-DOUTPUT_DIR=${FIRMWARE_GENERATED_DIR}"
+            "-DDELIVERY_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tools/outputs"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/firmware_version.cmake"
+    BYPRODUCTS "${FIRMWARE_GENERATED_DIR}/FirmwareVersion.h"
+               "${FIRMWARE_GENERATED_DIR}/FirmwareBoot.inc"
+               "${FIRMWARE_GENERATED_DIR}/FirmwareVersion.cmake"
+    VERBATIM
+)
 
 add_executable(firmware
     helloworld/main.c
+    helloworld/FlashSelfTest.c
     hostutil/include/UART.c
+    hostutil/include/FirmwareLog.c
     hostutil/include/IRQ.c
+    hostutil/include/Flash.c
     hostutil/include/HDMI_PSRAM.c
     hostutil/include/SwapController.c
     hostutil/include/GPU.c
@@ -92,6 +109,7 @@ add_executable(firmware
     hostutil/include/PSRAM_Queue.h
     hostutil/include/GPU_Font.h
 )
+add_dependencies(firmware firmware_version)
 
 set_target_properties(firmware PROPERTIES
     OUTPUT_NAME "helloworld"
@@ -100,17 +118,21 @@ set_target_properties(firmware PROPERTIES
 
 target_include_directories(firmware PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/hostutil/include"
+    "${FIRMWARE_GENERATED_DIR}"
 )
+
+target_compile_definitions(firmware PRIVATE FLASH_SELFTEST_FIRMWARE=1)
 
 target_compile_options(firmware PRIVATE
     -march=rv32i
     -mabi=ilp32
-    -Os
+    -Og
     -ffreestanding
     -fno-pic
     -fno-pie
     -ffunction-sections
     -fdata-sections
+    -fno-jump-tables
     $<$<COMPILE_LANGUAGE:C>:-std=c11>
     $<$<COMPILE_LANGUAGE:C>:-fno-builtin>
     $<$<COMPILE_LANGUAGE:C>:-fno-common>
@@ -142,7 +164,11 @@ set_property(TARGET firmware APPEND PROPERTY LINK_DEPENDS "${LINKER_SCRIPT}")
 
 add_custom_command(TARGET firmware POST_BUILD
     COMMAND "${RISCV_OBJCOPY}" -O binary
+            --only-section=.vectors --only-section=.start
+            --only-section=.text --only-section=.data
             "$<TARGET_FILE:firmware>" "${FIRMWARE_BIN}"
+    COMMAND "${RISCV_OBJCOPY}" -O binary --only-section=.rodata
+            "$<TARGET_FILE:firmware>" "${FLASH_BIN}"
     COMMAND "${CMAKE_COMMAND}"
             "-DOBJDUMP=${RISCV_OBJDUMP}"
             "-DINPUT_FILE=$<TARGET_FILE:firmware>"
@@ -151,10 +177,12 @@ add_custom_command(TARGET firmware POST_BUILD
     COMMAND "${RISCV_SIZE}" "$<TARGET_FILE:firmware>"
     COMMAND "${CMAKE_COMMAND}"
             "-DINPUT_FILE=${FIRMWARE_BIN}"
+            "-DFLASH_FILE=${FLASH_BIN}"
             "-DOUTPUT_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tools/outputs"
+            "-DVERSION_FILE=${FIRMWARE_GENERATED_DIR}/FirmwareVersion.cmake"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/export_firmware.cmake"
-    BYPRODUCTS "${FIRMWARE_BIN}" "${FIRMWARE_ASM}"
-    COMMENT "Generating helloworld.bin and helloworld.asm"
+    BYPRODUCTS "${FIRMWARE_BIN}" "${FLASH_BIN}" "${FIRMWARE_ASM}"
+    COMMENT "Generating separate UART and Flash images"
     VERBATIM
 )
 

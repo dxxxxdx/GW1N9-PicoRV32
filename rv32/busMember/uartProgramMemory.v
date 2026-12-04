@@ -8,7 +8,7 @@
 // 因此 UART 写端口与 CPU 读端口不会同时访问存储器。
 //
 // 这里虽然挂在 busManager 的 flash_* 端口上，当前实现仍是 FPGA 内部
-// BSRAM，不是板外 SPI Flash。以后接入 SPI Flash 时可以替换本模块。
+// BSRAM，不是板外 SPI Flash。这是始终驻留的特殊存储器；外部 Flash 使用独立总线端口，不能替换本模块。
 module uartProgramMemory #(
     parameter integer WORDS = 4096
 ) (

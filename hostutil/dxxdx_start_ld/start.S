@@ -14,32 +14,23 @@
 /* PSRAM status register: bit0 = initDone. */
     .equ PSRAM_STATUS,   0x03000004
 
+/* 裸发送一个立即数字节：仅使用 t0/t2/t3/ra，不访问栈或数据 RAM。 */
+    .macro BOOT_BYTE value
+    li      t2, \value
+    jal     ra, .Lboot_emit
+    .endm
+
+#include "FirmwareBoot.inc"
+
 _start:
-    /*
-     * Touch the UART before using DATA_RAM.  Loading the string address is
-     * PC-relative and therefore does not require gp or initialized memory.
-     */
+    /* CPU 从 0x100 进入后先输出完整版本和欢迎行，再建立 C 运行环境。
+     * BOOT_BANNER 由构建工具从完整字符串生成，版本与后续 C 日志一致。
+     * 此时只取指、轮询 UART 和写 TX 寄存器，不读 .data/.bss/.rodata。 */
     li      t0, UART_TX_DATA
-    .option push
-    .option norelax
-    la      t1, .Lwelcome_message
-    .option pop
+    BOOT_BANNER
 
-.Luart_next:
-    /* Wait until the transmitter has completed the previous byte. */
-    lbu     t3, UART_TX_IDLE - UART_TX_DATA(t0)
-    beqz    t3, .Luart_next
-
-    lbu     t2, 0(t1)
-    beqz    t2, .Luart_done
-
-    sb      t2, UART_TX_DATA - UART_TX_DATA(t0)
-    li      t3, 1
-    sb      t3, UART_TX_ENABLE - UART_TX_DATA(t0)
-    addi    t1, t1, 1
-    j       .Luart_next
-
-.Luart_done:
+    .globl __boot_banner_end
+__boot_banner_end:
     /* Establish the RISC-V ABI registers before entering C code. */
     .option push
     .option norelax
@@ -76,10 +67,22 @@ _start:
      * 再写一次 CR0 才算初始化好。这期间读状态寄存器是安全的；CPU事务邮箱
      * 尚未开放提交，所以在这里等掉，main里的第一次队列访问不会看起来像死机。
      *
-     * 实际上上面的欢迎串要发 19 个字节约 1.6ms，早就初始化完了，
-     * 这个循环正常是直接穿过去的，留着是防以后改短欢迎串。
+     * 欢迎行已经在最早的汇编阶段输出。这里仍显式等待，避免依赖日志长度
+     * 或 SPI 初始化耗时。
      */
 .Lwait_psram:
+    /* IRQ machinery and Flash boot windows use only always-resident code/data. */
+    call    IRQ_Init
+    call    Flash_Init
+    bnez    a0, .Lflash_ready
+#ifdef FLASH_SELFTEST_FIRMWARE
+    call    FlashSelfTest_BootFailure
+#else
+    li      t0, UART_TX_DATA
+    BOOT_BYTE 70
+#endif
+    j       .Lhang
+.Lflash_ready:
     /* PSRAM CK 相位已在 PLL 中固定为实测窗口中心档位 5。 */
     li      t0, PSRAM_STATUS
 .Lpsram_poll:
@@ -96,9 +99,13 @@ _start:
 .Lhang:
     j       .Lhang
 
-    .size _start, . - _start
+/* t0 = UART base, t2 = byte. No stack, RAM or Flash data is required. */
+.Lboot_emit:
+    lbu     t3, UART_TX_IDLE - UART_TX_DATA(t0)
+    beqz    t3, .Lboot_emit
+    sb      t2, UART_TX_DATA - UART_TX_DATA(t0)
+    li      t3, 1
+    sb      t3, UART_TX_ENABLE - UART_TX_DATA(t0)
+    ret
 
-    .section .rodata
-    .balign 4
-.Lwelcome_message:
-    .asciz "Welcome to GW1NR9 RISC-V\r\n"
+    .size _start, . - _start
