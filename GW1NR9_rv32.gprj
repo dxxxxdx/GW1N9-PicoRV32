@@ -5,6 +5,9 @@
     <Version>5</Version>
     <Device name="GW1NR-9C" pn="GW1NR-LV9QN88PC6/I5">gw1nr9c-004</Device>
     <FileList>
+        <File path="rv32/Flash/flashSpi.v" type="file.verilog" enable="1"/>
+        <File path="rv32/Flash/flashWindowRam.v" type="file.verilog" enable="1"/>
+        <File path="rv32/Flash/flashController.v" type="file.verilog" enable="1"/>
         <File path="rv32/picorv32/picorv32.v" type="file.verilog" enable="1"/>
         <File path="rv32/miscmodule/ButtonDebounce.v" type="file.verilog" enable="1"/>
         <File path="rv32/busMember/UARTRX.v" type="file.verilog" enable="1"/>

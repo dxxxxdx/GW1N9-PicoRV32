@@ -9,13 +9,7 @@
 
 # Local-only board comparison snapshots and unrelated UART experiments.
 /PSRAMReadTest/
-/legacy/UART_Flash.v
-/legacy/firmware/
-/legacy/phase_probe/
-/legacy/tests/tb_psramKnownGoodPin.v
-/legacy/tests/tb_psramPhyParity.v
-/legacy/uartVerifyTest/
-
+/legacy
 # IDE state
 /.idea/
 
@@ -25,3 +19,7 @@
 /hostutil/libexec/
 /hostutil/share/
 /hostutil/riscv32-dxxdx-elf/
+
+
+# test file
+/testpsram

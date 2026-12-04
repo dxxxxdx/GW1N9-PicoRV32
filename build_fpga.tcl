@@ -23,18 +23,24 @@ set_option -timing_driven 1
 # Higher-effort placement/routing is needed because the design runs 80 MHz
 # PSRAM and 126.667 MHz OSER clocks concurrently.
 set_option -place_option 2
-# 策略2在当前完整设计上通过80 MHz内部STA；策略1仍有setup违例。
-set_option -route_option 2
+# Use the timing-oriented router and prioritize the faster clock networks.
+set_option -route_option 1
+set_option -clock_route_order 1
 
 # irq_n is on the package's multiplexed SSPI pin 56.
 set_option -use_sspi_as_gpio 1
+set_option -use_mspi_as_gpio 1
 
 run all
+
+# Do not publish a bitstream whose constrained internal timing failed.
+puts [exec python3 [file join $project_dir tools check_timing.py] [file join $impl_dir pnr GW1NR9_rv32_tr_content.html]]
 
 # 成功构建后按北京时间归档，保留历史位流。
 set delivery_dir [file join $project_dir tools outputs]
 file mkdir $delivery_dir
-set delivery_stamp [clock format [clock seconds] -format "%Y%m%d_%H%M%S" -timezone ":Asia/Shanghai"]
+set env(TZ) "Asia/Shanghai"
+set delivery_stamp [exec date +%Y%m%d_%H%M%S]
 set delivery_path [file join $delivery_dir "GW1NR9_rv32_${delivery_stamp}.fs"]
 set delivery_index 0
 while {[file exists $delivery_path]} {
@@ -43,6 +49,27 @@ while {[file exists $delivery_path]} {
 }
 file copy [file join $impl_dir pnr GW1NR9_rv32.fs] $delivery_path
 puts "Bitstream exported: $delivery_path"
+
+# Keep raw images and reports from this exact PnR run beside the bitstream.
+set delivery_stem [file rootname $delivery_path]
+foreach extension {bin binx} {
+    set raw_file [file join $impl_dir pnr "GW1NR9_rv32.$extension"]
+    if {[file exists $raw_file]} { file copy $raw_file "${delivery_stem}.$extension" }
+}
+set report_dir "${delivery_stem}_reports"
+file mkdir [file join $report_dir pnr]
+foreach report [glob -nocomplain [file join $impl_dir pnr *]] {
+    if {[file isfile $report] && [file extension $report] ni {.fs .bin .binx}} {
+        file copy $report [file join $report_dir pnr [file tail $report]]
+    }
+}
+if {[file exists [file join $impl_dir temp]]} {
+    file mkdir [file join $report_dir temp]
+    foreach asset [glob -nocomplain [file join $impl_dir temp *.css] [file join $impl_dir temp *.js]] {
+        file copy $asset [file join $report_dir temp [file tail $asset]]
+    }
+}
+puts "Matching reports exported: $report_dir"
 
 run close
 exit

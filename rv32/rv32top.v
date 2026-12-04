@@ -12,7 +12,7 @@
 //   - CPU 通过 0x0300_2000 事务页访问逻辑 BACK，不再直接映射4 MiB窗口；
 //   - 两个物理 die 由 front/back switcher 管理，MMIO 在帧边界请求交换；
 //   - HDMI/PSRAM、换帧和矩形 GPU 分别使用独立的 4 KiB MMIO 页；
-//   - 不实例化 SPI Flash。
+//   - 外部 SPI Flash 使用两个 2 KiB 软件管理窗口和独立 MMIO。
 //
 // reset_n、start、irq_n 都是低有效物理按键：默认上拉为 1，按下接地为 0。
 // 三者都经过消抖，
@@ -46,6 +46,10 @@ module rv32top #(
     input  wire        irq_n,
     input  wire        uartRx,
     output wire        uartTx,
+    output wire        flashCs_n,
+    output wire        flashSck,
+    output wire        flashMosi,
+    input  wire        flashMiso,
     output wire        trap
 );
     // ---------------------------------------------------------------- 时钟
@@ -121,9 +125,10 @@ module rv32top #(
         .pressPulse(irqRequest)
     );
 
-    // 中断线向量：目前只用了 bit 3，也就是 hostutil 里的 IRQ_CH0。
+    // bit 3 是按键 IRQ_CH0，bit 4 是需要软件 ACK 的 Flash IRQ_CH1。
     // bit 0/1/2 被 core 内部占用（timer / EBREAK / 总线错误），不要接外部信号。
-    wire [31:0] irqLines = {28'd0, irqRequest, 3'd0};
+    wire flashIrq;
+    wire [31:0] irqLines = {27'd0, flashIrq, irqRequest, 3'd0};
 
     // ---------------------------------------------------------------------
     // UART 程序装载
@@ -231,6 +236,7 @@ module rv32top #(
         .ENABLE_FAST_MUL(0),
         .ENABLE_DIV(0),
         .ENABLE_IRQ(1),
+        .LATCHED_IRQ(32'hffff_ffef), // Flash IRQ is level-sensitive until software ACK.
         .ENABLE_TRACE(0),
         .PROGADDR_RESET(32'h0000_0100),
         .PROGADDR_IRQ(32'h0000_0000),
@@ -334,6 +340,14 @@ module rv32top #(
 
     wire unmapped_valid;
 
+    wire spiflash_valid, spiflash_instr, spiflash_ready;
+    wire [31:0] spiflash_addr, spiflash_wdata, spiflash_rdata;
+    wire [3:0] spiflash_wstrb;
+    wire spiflashcfg_valid, spiflashcfg_instr, spiflashcfg_ready;
+    wire [31:0] spiflashcfg_addr, spiflashcfg_wdata, spiflashcfg_rdata;
+    wire [3:0] spiflashcfg_wstrb;
+    wire spiflash_response_done;
+
     busManager router (
         .clk(sysClk), .reset_n(cpuReset_n),
         .mem_valid(cpu_mem_valid), .mem_instr(cpu_mem_instr),
@@ -381,7 +395,29 @@ module rv32top #(
         .gpucfg_wdata(gpucfg_wdata), .gpucfg_wstrb(gpucfg_wstrb),
         .gpucfg_rdata(gpucfg_rdata),
 
+        .spiflash_valid(spiflash_valid), .spiflash_instr(spiflash_instr),
+        .spiflash_ready(spiflash_ready), .spiflash_addr(spiflash_addr),
+        .spiflash_wdata(spiflash_wdata), .spiflash_wstrb(spiflash_wstrb),
+        .spiflash_rdata(spiflash_rdata),
+        .spiflashcfg_valid(spiflashcfg_valid), .spiflashcfg_instr(spiflashcfg_instr),
+        .spiflashcfg_ready(spiflashcfg_ready), .spiflashcfg_addr(spiflashcfg_addr),
+        .spiflashcfg_wdata(spiflashcfg_wdata), .spiflashcfg_wstrb(spiflashcfg_wstrb),
+        .spiflashcfg_rdata(spiflashcfg_rdata),
+        .spiflash_response_done(spiflash_response_done),
         .unmapped_valid(unmapped_valid)
+    );
+
+    flashController externalFlash (
+        .clk(sysClk), .reset_n(cpuReset_n),
+        .mem_valid(spiflash_valid), .mem_instr(spiflash_instr),
+        .mem_ready(spiflash_ready), .mem_addr(spiflash_addr),
+        .mem_wdata(spiflash_wdata), .mem_wstrb(spiflash_wstrb),
+        .mem_rdata(spiflash_rdata), .mem_response_done(spiflash_response_done),
+        .cfg_valid(spiflashcfg_valid), .cfg_ready(spiflashcfg_ready),
+        .cfg_addr(spiflashcfg_addr[11:0]), .cfg_wdata(spiflashcfg_wdata),
+        .cfg_wstrb(spiflashcfg_wstrb), .cfg_rdata(spiflashcfg_rdata),
+        .irq(flashIrq), .spi_cs_n(flashCs_n), .spi_clk(flashSck),
+        .spi_mosi(flashMosi), .spi_miso(flashMiso)
     );
 
     uartProgramMemory programMemory (

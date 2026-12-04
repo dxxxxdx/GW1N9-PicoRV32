@@ -38,6 +38,10 @@ module busManager #(
     parameter [31:0] GPUCFG_BASE   = 32'h0300_f000,
     parameter [31:0] GPUCFG_MASK   = 32'hffff_f000,
 
+    parameter [31:0] SPIFLASH_BASE = 32'h1000_0000,
+    parameter [31:0] SPIFLASH_END = 32'h1880_0000,
+    parameter [31:0] SPIFLASHCFG_BASE = 32'h0300_6000,
+
     // Unmapped reads return this value. With the default value, an unmapped
     // instruction fetch decodes as an illegal instruction and reaches trap
     // when CATCH_ILLINSN is enabled in PicoRV32.
@@ -127,10 +131,28 @@ module busManager #(
     output wire [ 3:0] gpucfg_wstrb,
     input  wire [31:0] gpucfg_rdata,
 
+    // External SPI Flash data space (including reserved capacity).
+    output wire spiflash_valid,
+    output wire spiflash_instr,
+    input wire spiflash_ready,
+    output wire [31:0] spiflash_addr, spiflash_wdata,
+    output wire [3:0] spiflash_wstrb,
+    input wire [31:0] spiflash_rdata,
+    // External SPI Flash control MMIO.
+    output wire spiflashcfg_valid,
+    output wire spiflashcfg_instr,
+    input wire spiflashcfg_ready,
+    output wire [31:0] spiflashcfg_addr, spiflashcfg_wdata,
+    output wire [3:0] spiflashcfg_wstrb,
+    input wire [31:0] spiflashcfg_rdata,
+    output wire spiflash_response_done,
+
     // High only while the CPU is requesting an address outside every window.
     // Such accesses are completed immediately using UNMAPPED_RDATA.
     output wire        unmapped_valid
 );
+    wire spiflash_select = mem_addr >= SPIFLASH_BASE && mem_addr < SPIFLASH_END;
+    wire spiflashcfg_select = mem_addr[31:12] == SPIFLASHCFG_BASE[31:12];
     wire flash_select;
     wire sram_select;
     wire mmio_select;
@@ -160,6 +182,17 @@ module busManager #(
     // 下游完成后，响应先在路由器中寄存一拍。mem_ready 为高的这一拍禁止再次
     // 驱动下游，避免组合 ready 外设重复执行副作用。
     wire requestOpen = mem_valid && !mem_ready;
+    assign spiflash_valid = requestOpen && spiflash_select;
+    assign spiflash_instr = mem_instr;
+    assign spiflash_addr = mem_addr - SPIFLASH_BASE;
+    assign spiflash_wdata = mem_wdata;
+    assign spiflash_wstrb = mem_wstrb;
+    assign spiflashcfg_valid = requestOpen && spiflashcfg_select;
+    assign spiflashcfg_instr = mem_instr;
+    assign spiflashcfg_addr = mem_addr - SPIFLASHCFG_BASE;
+    assign spiflashcfg_wdata = mem_wdata;
+    assign spiflashcfg_wstrb = mem_wstrb;
+    assign spiflash_response_done = mem_valid && mem_ready && spiflash_select;
     assign flash_valid = requestOpen && flash_select;
     assign sram_valid = requestOpen && sram_select;
     assign mmio_valid = requestOpen && mmio_select;
@@ -208,9 +241,11 @@ module busManager #(
     assign unmapped_valid = requestOpen && !flash_select && !sram_select &&
                             !mmio_select && !psramcfg_select &&
                             !swapcfg_select && !psramtx_select &&
-                            !font_select && !gpucfg_select;
+                            !font_select && !gpucfg_select && !spiflash_select && !spiflashcfg_select;
 
-    wire downstreamReady = (flash_select && flash_ready) ||
+    wire downstreamReady = (spiflash_select && spiflash_ready) ||
+                           (spiflashcfg_select && spiflashcfg_ready) ||
+                           (flash_select && flash_ready) ||
                            (sram_select && sram_ready) ||
                            (mmio_select && mmio_ready) ||
                            (psramcfg_select && psramcfg_ready) ||
@@ -220,6 +255,8 @@ module busManager #(
                            (gpucfg_select && gpucfg_ready) ||
                            unmapped_valid;
     wire [31:0] downstreamRdata =
+                    ({32{spiflash_select}} & spiflash_rdata) |
+                    ({32{spiflashcfg_select}} & spiflashcfg_rdata) |
                     ({32{flash_select}} & flash_rdata) |
                     ({32{sram_select}} & sram_rdata) |
                     ({32{mmio_select}} & mmio_rdata) |

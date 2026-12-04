@@ -271,6 +271,7 @@ module rectangleGpu #(
     reg [ 6:0] lengthLimitPhy;
     reg [ 6:0] boundaryLimitPhy;
     reg        gpuRspReadyReg;
+    reg        rspAcceptedPhy;
     wire [21:0] jobXExt = {6'd0, xPhy};
     wire [21:0] jobYExt = {6'd0, yPhy};
     // 一行 640 个 RGB565 像素 = 1280 字节 = 1024 + 256，用移位加法算行地址。
@@ -289,13 +290,20 @@ module rectangleGpu #(
     assign gpu_w_mask = modePhy == 2'd0 ? 2'b00 : pixelMask;
     assign gpu_w_last = beatsRemaining == 7'd1;
     // ready 经本地寄存再送 Dispatcher，切断 GPU 状态位的高扇出反向路径。
-    assign gpu_rsp_ready = gpuRspReadyReg;
+    assign gpu_rsp_ready = gpuRspReadyReg && !rspAcceptedPhy;
 
     always @(posedge phy_clk) begin
         phyResetPipe <= {phyResetPipe[1:0], reset_n};
         reqMetaPhy <= requestToggle;
         reqSyncPhy <= reqMetaPhy;
-        gpuRspReadyReg <= gpuState == G_WAIT_RSP;
+        gpuRspReadyReg <= gpuState == G_WAIT_RSP && !rspAcceptedPhy;
+        // Capture the external handshake before it controls the FSM transition.
+        rspAcceptedPhy <= gpu_rsp_valid && gpu_rsp_ready;
+        if (gpu_rsp_valid && gpu_rsp_ready) begin
+            rspWritePhy <= gpu_rsp_write;
+            rspTagPhy <= gpu_rsp_tag;
+            rspStatusPhy <= gpu_rsp_status;
+        end
         // 地址输出每拍寄存，避免复杂状态转移形成 RAM 地址寄存器的长 CE 路径。
         font_read_word_addr <= palettePhase ? paletteAddress : pixelAddress;
 
@@ -358,6 +366,7 @@ module rectangleGpu #(
             lengthLimitPhy <= 7'd1;
             boundaryLimitPhy <= 7'd1;
             gpuRspReadyReg   <= 1'b0;
+            rspAcceptedPhy <= 1'b0;
         end else if (gpu_submit_error && gpu_job_busy) begin
             font_read_valid <= 1'b0;
             gpu_w_valid <= 1'b0;
@@ -551,12 +560,7 @@ module rectangleGpu #(
                 G_WAIT_RSP: begin
                     // 先把跨模块响应收进本地寄存器；下一拍再更新地址/行计数，
                     // 避免 Dispatcher 输出直接控制 GPU 大量寄存器的 CE/D 输入。
-                    if (gpu_rsp_valid && gpu_rsp_ready) begin
-                        rspWritePhy <= gpu_rsp_write;
-                        rspTagPhy <= gpu_rsp_tag;
-                        rspStatusPhy <= gpu_rsp_status;
-                        gpuState <= G_CHECK_RSP;
-                    end
+                    if (rspAcceptedPhy) gpuState <= G_CHECK_RSP;
                 end
 
                 G_CHECK_RSP: begin

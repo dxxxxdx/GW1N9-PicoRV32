@@ -308,3 +308,19 @@ bash tb/run_current.sh
 [PSRAM_PIN_MODEL.md](tb/PSRAM_PIN_MODEL.md)。历史
 `hi` 整机测试已移入 `legacy/tests/`，不能拿它代表当前 GPU/HDMI 功能。
 综合后还应检查时序报告；内部零违例不等于片内 PSRAM I/O 时序已完整约束。
+
+## 外部 Flash 与 UART 特殊程序区
+
+外部 8 MiB Flash 映射到 `0x1000_0000..0x107f_ffff`，控制 MMIO 位于
+`0x0300_6000`，由两个独立 2 KiB BSRAM 窗口加速。窗口未命中或忙时，数据
+读取返回零并请求 Flash IRQ（bit 4）；标志必须由软件显式清除。接口和擦写
+行为见 [Flash 控制器设计](legacy/FLASH_PLAN.md) 与
+[软件寄存器定义](hostutil/include/Flash.h)。
+
+UART 装载的低地址 16 KiB 保留为始终驻留的特殊程序存储器，IRQ 入口永久
+位于 `0x0000_0000`。`.rodata` 常量已移至 Flash；构建会分别输出 UART
+`helloworld_时间.bin` 与外部 Flash `helloworld_flash_相同时间.bin`，后者写
+到外部芯片偏移 0。启动时先装入前 4 KiB 常量窗口，再进入 main。
+
+使用 `tools/build_fpga.sh` 构建硬件，位流和匹配布线/时序报告一起归档到
+`tools/outputs/`；运行 `tb/run_flash.sh` 验证新控制器及真实 PicoRV32 中断路径。
