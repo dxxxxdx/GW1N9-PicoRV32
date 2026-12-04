@@ -18,6 +18,9 @@ module tb_flashCpu;
     reg [31:0] code_memory[0:4095];
     reg [4095:0] program_path, flash_path;
     reg [119:0] expected_version;
+    wire [8*47-1:0] expected_boot_banner =
+        {"[FW ",expected_version,"] Welcome to GW1NR9 RISC-V",8'h0d,8'h0a};
+    reg boot_banner_done=0, early_boot_only;
     integer uart_column=0;
     reg [7:0] expected_prefix_byte;
     reg boot_mode, bad_constants, blank_flash, uart_bound_mode, cache_fault;
@@ -70,6 +73,7 @@ module tb_flashCpu;
     initial begin
         if(!$value$plusargs("program=%s",program_path)) $fatal(1,"program path required");
         boot_mode=$test$plusargs("boot");
+        early_boot_only=$test$plusargs("bootonly");
         if(boot_mode && !$value$plusargs("version=%s",expected_version))
             $fatal(1,"compiled firmware version required");
         bad_constants=$test$plusargs("badconst");
@@ -122,7 +126,18 @@ module tb_flashCpu;
     endtask
     always @(posedge clk) begin
         if(reset_n && trap) $fatal(1,"CPU trap, PC=%h",cpu.reg_pc);
+        // Before the first complete welcome line, runtime RAM and every
+        // peripheral except UART must be untouched, including Flash MMIO.
+        if(reset_n && boot_mode && !boot_banner_done && valid &&
+           !instr && address!==32'h01000000)
+            $fatal(1,"early banner touched non-UART data address %h, PC=%h",address,cpu.reg_pc);
         if(boot_mode && u_valid && u_wstrb[0]) begin
+            if(!boot_banner_done) begin
+                if(uart_column>=47 || u_wdata[7:0]!==
+                   expected_boot_banner[(46-uart_column)*8+:8])
+                    $fatal(1,"early welcome/version differs at byte %0d",uart_column);
+                if(u_wdata[7:0]==8'h0a) boot_banner_done=1;
+            end
             // Every line, including early boot and failure diagnostics, must
             // identify the exact compiled image used by this regression.
             case(uart_column)
@@ -142,6 +157,10 @@ module tb_flashCpu;
             uart_count=uart_count+1;
             uart_tail<={uart_tail[23:0],u_wdata[7:0]};
             $write("%c",u_wdata[7:0]);
+            if(early_boot_only && boot_banner_done) begin
+                $display("PASS: complete early assembly welcome/version before any non-UART data access");
+                $finish;
+            end
             if({uart_tail[23:0],u_wdata[7:0]}==32'h4641494c) begin
                 selftest_failures=selftest_failures+1;
                 if(!cache_fault) $fatal(1,"compiled hardware self-test reported FAIL");

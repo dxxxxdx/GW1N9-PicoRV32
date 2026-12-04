@@ -7,7 +7,8 @@
  * 窗口未命中或控制器忙时，数据 load 返回 0，store 被丢弃，并记录故障请求 IRQ。
  * 不可执行的取指返回自循环指令并请求 IRQ，由片内 handler 决定如何恢复。
  *
- * 本库的命令接口同步等待完成，不可由主程序和中断交错使用同一组配置寄存器。
+ * 本库同步命令在设置参数、提交和等待期间暂时屏蔽 Flash IRQ，结束后恢复原状态。
+ * 其他中断/调用方仍不能交错使用命令寄存器；直接操作 MMIO 时须自行保护这段流程。
  * Flash 忙时，代码、中断入口及所需数据必须驻留 UART 程序区或 DATA_RAM。
  */
 #ifndef GW1NR9_FLASH_H
@@ -57,6 +58,10 @@
 #define FLASH_FAULT_EXEC        (1u << 2)
 #define FLASH_FAULT_COMMAND     (1u << 3)
 #define FLASH_DONE              (1u << 4)
+/* FAULT_INFO：地址是总线对齐后的完整 CPU 地址，写掩码对应32位写数据的四个字节。 */
+#define FLASH_ACCESS_INSTRUCTION (1u << 0)
+#define FLASH_ACCESS_WRITE       (1u << 1)
+#define FLASH_ACCESS_STROBE_SHIFT 2u
 /* 命令码；LOAD/CLEAR 读取 REQUEST，COMMIT 使用 ACTIVE，而 DISCARD 仅失效缓存。 */
 #define FLASH_CMD_LOAD          1u
 #define FLASH_CMD_COMMIT        2u
@@ -64,10 +69,72 @@
 #define FLASH_CMD_CLEAR         4u
 #define FLASH_CMD_READ_ID       5u
 
+/* Flash_IRQ 的软件处理结果，与硬件 RESULT 寄存器的命令结果分开。 */
+#define FLASH_IRQ_NO_ACTION       0u
+#define FLASH_IRQ_READY           1u /* 等待结束后，目标已经驻留。 */
+#define FLASH_IRQ_REFILLED        2u /* 已换入目标页，数据访问须由软件重试。 */
+#define FLASH_IRQ_OBSERVED        3u /* 自动换窗已关闭，仅记录和通知回调。 */
+#define FLASH_IRQ_CALLBACK_HANDLED 4u /* 应用回调声明已恢复本次故障。 */
+#define FLASH_IRQ_BAD_ADDRESS     0x80u
+#define FLASH_IRQ_NO_CLEAN_WINDOW 0x81u
+#define FLASH_IRQ_EXEC_DENIED     0x82u
+#define FLASH_IRQ_WAIT_TIMEOUT    0x83u
+#define FLASH_IRQ_COMMAND_FAILED  0x84u
+#define FLASH_IRQ_NO_WINDOW       0xffffffffu
+
+/** 最近一次 Flash IRQ 的现场和处理结果，全部保存在 DATA_RAM。 */
+typedef struct {
+    uint32_t sequence;       /* 服务序号，uint32_t 回绕。 */
+    uint32_t flags;          /* 入口 FLAGS，以及本次服务处理的命令事件。 */
+    uint32_t address;        /* 访问故障的完整 CPU 地址；仅命令事件时可能是旧现场。 */
+    uint32_t info;           /* 原始 FAULT_INFO。 */
+    uint32_t write_data;     /* 原始 FAULT_DATA，失败 store 不会由驱动自动重放。 */
+    uint32_t status;         /* 进入 IRQ 时的 STATUS。 */
+    uint32_t command_result; /* 硬件 RESULT，须结合 BUSY 和软件 action 判断。 */
+    uint32_t action;         /* FLASH_IRQ_* 软件处理结果。 */
+    uint32_t window;         /* 命中/选中的窗口0或1，未选择为 FLASH_IRQ_NO_WINDOW。 */
+    uint32_t irq_disabled;   /* 未恢复的取指故障导致驱动屏蔽 CH1 时为1。 */
+} FlashIRQEvent;
+
+/**
+ * 自动处理结束、返回 IRQ 前调用；函数和所用数据须常驻 UART 程序区/DATA_RAM。
+ * 返回非零表示应用已经恢复故障（如显式授权某条已知指令），驱动据此允许返回重试。
+ * 返回0仅表示观察/未恢复。禁止把普通通知也返回1，否则可能对取指故障反复进中断。
+ * event 指针只在本次回调期间有效，不可保留它；IRQ 返回后可用 GetIRQEvent 读记录。
+ * 不可从回调递归调用 Flash_IRQ；入口记录会在回调结束后发布。
+ */
+typedef int (*FlashIRQCallback)(const FlashIRQEvent *event);
+
+/**
+ * CH1 固定入口，IRQ 分发器直接调用，无 weak 替换。
+ * 快照并 ACK 入口事件；BUSY 先等待命令结束，MISS 按2 KiB对齐换入目标页。
+ * 优先用无效窗口，否则轮换干净窗口；不丢弃脏数据、不自动 COMMIT、不重放失败 store。
+ * 已有字节的 NX 故障不会自动授权；无法恢复的取指故障屏蔽 CH1，CPU 保持硬件自循环，
+ * 由应用回调或其他恢复入口明确处理，避免无止境 IRQ 重入。
+ * 已经返回0的数据 load 不会被补改，失败 store 也没有隐式完成，调用方须重新访问。
+ * 本函数由 IRQ 分发器调用，应用通过配置/回调接口参与处理，不应手工模拟 IRQ 入口。
+ */
+void Flash_IRQ(void);
+/**
+ * 设置未命中/BUSY 后的自动换窗，非零开启；返回原设置。Init 默认开启。
+ * 关闭时仍快照、ACK 并调用回调，供应用自己决定映射策略或进行控制器诊断。
+ */
+int Flash_SetIRQAutoRefill(int enabled);
+/**
+ * 设置自动 LOAD 的执行标记，默认0；返回原设置。只有应用明确设1后，新换入页才可执行。
+ * 不追溯授权已驻留字节，不修改 ENABLEEXE，也不把一次 NX 故障当成授权理由。
+ */
+int Flash_SetIRQLoadExecutable(int executable);
+/** 设置/移除事件回调（NULL移除），返回旧回调；固定入口始终仍是 Flash_IRQ。 */
+FlashIRQCallback Flash_SetIRQCallback(FlashIRQCallback callback);
+/** 一致读取最近完成的 IRQ 记录；成功1，输出NULL或尚无记录返回0，读取不清记录。 */
+int Flash_GetIRQEvent(FlashIRQEvent *event);
+
 /**
  * 检查控制器 ID/容量、读取并核对 JEDEC=EF4017，将偏移 0 和 0x800 装入窗口。
  * 窗口换入和后续 CPU 写默认不可执行，最后清标志并开启 IRQ_CH1。
  * 调用前须完成 .data/.bss 初始化和 IRQ_Init；不检查屏幕素材，也不擦写芯片。
+ * 重置 IRQ 记录和回调，默认自动换窗开启、换入页不可执行；失败时 CH1 保持屏蔽。
  * @return 1=初始化成功；0=接口、芯片 ID、命令或窗口装载失败。
  */
 int Flash_Init(void);

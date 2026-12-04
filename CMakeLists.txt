@@ -84,6 +84,7 @@ add_custom_target(firmware_version
             "-DDELIVERY_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tools/outputs"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/firmware_version.cmake"
     BYPRODUCTS "${FIRMWARE_GENERATED_DIR}/FirmwareVersion.h"
+               "${FIRMWARE_GENERATED_DIR}/FirmwareBoot.inc"
                "${FIRMWARE_GENERATED_DIR}/FirmwareVersion.cmake"
     VERBATIM
 )
@@ -125,7 +126,7 @@ target_compile_definitions(firmware PRIVATE FLASH_SELFTEST_FIRMWARE=1)
 target_compile_options(firmware PRIVATE
     -march=rv32i
     -mabi=ilp32
-    -Os
+    -Og
     -ffreestanding
     -fno-pic
     -fno-pie

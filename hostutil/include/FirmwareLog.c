@@ -19,6 +19,6 @@ void FirmwareLog_Prefix(void)
 
 void FirmwareLog_Boot(void)
 {
-    /* 欢迎串已由启动代码复制到 DATA_RAM，不依赖外部素材是否存在。 */
+    /* 保留给运行时主动重打欢迎行使用；最早启动输出在 start.S 中完成。 */
     FIRMWARE_LOG(UART_CStr(welcome));
 }

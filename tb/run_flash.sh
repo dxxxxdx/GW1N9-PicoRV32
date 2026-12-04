@@ -37,6 +37,7 @@ const=Path('cmake-build-debug/helloworld_flash.bin').read_bytes().ljust(16384,b'
 (out/'constants.hex').write_text('\n'.join(f'{b:02x}' for b in const)+'\n')
 PYBOOT
     firmware_stamp=$(python3 -c 'import pathlib,re; print(re.search(r"\d{8}_\d{6}", pathlib.Path("cmake-build-debug/generated/FirmwareVersion.h").read_text())[0])')
+    vvp "$flash_test_out/cpu.vvp" +boot +bootonly +blank +version="$firmware_stamp" +program="$flash_test_out/boot.hex"
     vvp "$flash_test_out/cpu.vvp" +boot +version="$firmware_stamp" +program="$flash_test_out/boot.hex" +flash="$flash_test_out/constants.hex"
     vvp "$flash_test_out/cpu.vvp" +boot +version="$firmware_stamp" +badconst +program="$flash_test_out/boot.hex" +flash="$flash_test_out/constants.hex"
     vvp "$flash_test_out/cpu.vvp" +boot +version="$firmware_stamp" +blank +program="$flash_test_out/boot.hex"

@@ -11,8 +11,8 @@
  *
  * 交给下面的 irq_dispatch()，所以分发逻辑是纯 C。
  *
- * 本文件是静态分发：没有函数表、没有注册接口，4 个处理函数就是 4 个普通函数，
- * 库里给了 weak 空实现，你在自己的 .c 里定义同名函数即可覆盖。
+ * 本文件是静态分发：CH1 固定调用 Flash.h/Flash.c 的 Flash_IRQ 强符号，
+ * CH0/CH2/CH3 才提供 weak 空实现，可在应用中用同名强定义覆盖。
  *
  * 通道号 == 硬件 irq 位号。core 自己占了 3 条线，不能接外部源：
  *
@@ -33,7 +33,8 @@
 #define IRQ_CH3     6u /* 预留；当前顶层未接外部源。 */
 
 /*
- * 4 个通道的处理函数，你在自己的 .c 里定义同名函数覆盖库里的空实现。
+ * CH0/CH2/CH3 的处理函数，可在自己的 .c 里定义同名函数覆盖库里的空实现。
+ * CH1 的固定入口由 Flash.h 声明，应用通过 Flash 的事件回调补充处理策略。
  *
  * 注意：这里故意不写 __attribute__((weak))。如果头文件的声明带了 weak，你包含
  * 头文件后写的定义也会继承成 weak，于是和库里的空实现变成两个 weak 抢符号，
@@ -44,7 +45,6 @@
  * Flash handler 及其数据不能依赖正在忙碌或未驻留窗口中的 Flash 内容。
  */
 void IRQ_Ch0_Handler(void);
-void IRQ_Ch1_Handler(void);
 void IRQ_Ch2_Handler(void);
 void IRQ_Ch3_Handler(void);
 
@@ -60,6 +60,8 @@ void IRQ_Init(void);
  */
 void IRQ_Enable(uint16_t channel);
 void IRQ_Disable(uint16_t channel);
+/** 读取库维护的掩码影子，channel=0..31，已放开返回1；被屏蔽/越界返回0。 */
+int IRQ_IsEnabled(uint16_t channel);
 
 /*
  * 调试用：累计出现过的、不属于这 4 个通道的 pending 位，也就是 core 内部的

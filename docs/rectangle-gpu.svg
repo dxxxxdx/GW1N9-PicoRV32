@@ -1,306 +1,235 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1750"
-     viewBox="0 0 1680 1750" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-  <title id="title">rectangleGpu 端口与模块通信</title>
-  <desc id="desc">矩形 GPU 的时钟与复位、CPU MMIO、请求描述符、16 位写数据、提交结果、物理完成回包和作业忙信号。箭头表示方向，表格列出所有端口的位宽和用途。</desc>
-  <style>
-    text { font-family: "Noto Sans CJK SC", "Microsoft YaHei", "PingFang SC", sans-serif; fill: #172743; }
-    .mono { font-family: "DejaVu Sans Mono", "Consolas", monospace; }
-  </style>
-  <defs>
-<marker id="blue" markerWidth="14" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L12 6 L1 11 Z" fill="#1c63a8"/></marker>
-<marker id="teal" markerWidth="14" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L12 6 L1 11 Z" fill="#06796b"/></marker>
-<marker id="amber" markerWidth="14" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L12 6 L1 11 Z" fill="#a2530d"/></marker>
-<marker id="purple" markerWidth="14" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L12 6 L1 11 Z" fill="#6841a4"/></marker>
-<marker id="slate" markerWidth="14" markerHeight="12" refX="12" refY="6" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L12 6 L1 11 Z" fill="#4b5d75"/></marker>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2000" height="2240" viewBox="0 0 2000 2240" role="img" aria-labelledby="title desc">
+<title id="title">rectangleGpu 三模式数据通路与34端口</title>
+<desc id="desc">CPU MMIO、已连接的FNT2素材读取、BACK提交与完成接口；信号方向均相对于rectangleGpu。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#21354a} .mono{font-family:"DejaVu Sans Mono",monospace} a:hover text{text-decoration:underline} .wire{fill:none;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}</style><defs>
+<marker id="arrow-cpu" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#2563a6"/></marker>
+<marker id="arrow-back" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#b86a14"/></marker>
+<marker id="arrow-front" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#24815a"/></marker>
+<marker id="arrow-control" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#7554ad"/></marker>
+<marker id="arrow-flash" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L10 5L0 10Z" fill="#b94d3e"/></marker>
 </defs>
-<rect x="0" y="0" width="1680" height="1750" rx="0" fill="#f1f5fb" stroke="none" stroke-width="1.5"/>
-<rect x="52" y="42" width="9" height="69" rx="4" fill="#06796b" stroke="none" stroke-width="1.5"/>
-<text x="79" y="77" text-anchor="start" font-size="43" font-weight="700" style="fill:#172743">rectangleGpu 端口与模块通信</text>
-<text x="80" y="111" text-anchor="start" font-size="19" font-weight="400" style="fill:#485976">纯色矩形写入 BACK 显存   ·   默认画幅 640 × 480   ·   RGB565   ·   单笔最多 64 像素</text>
-<rect x="52" y="145" width="1576" height="501" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="75" y="181" text-anchor="start" font-size="24" font-weight="700" style="fill:#172743">模块接线</text>
-<text x="1605" y="179" text-anchor="end" font-size="15" font-weight="400" style="fill:#485976">箭头指向信号接收方</text>
-<rect x="75" y="209" width="252" height="69" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="92" y="237" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">顶层时钟与复位</text>
-<text x="92" y="263" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">rv32top</text>
-<rect x="75" y="307" width="252" height="103" rx="13" fill="#f1f7ff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="92" y="335" class="mono" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">CPU / busManager</text>
-<text x="92" y="361" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">矩形页 0x0300_F000</text>
-<text x="92" y="383" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">参数写入与状态读回</text>
-<rect x="75" y="460" width="465" height="133" rx="13" fill="#f5f7fb" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="92" y="488" class="mono" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">gpuFontMemory</text>
-<text x="92" y="514" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">CPU 从独立的 0x0300_3000 页访问字模。</text>
-<text x="92" y="536" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">顶层将 gpu_read_valid 和 gpu_write_valid 绑为 0。</text>
-<text x="92" y="558" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">矩形像素由锁存的 colorPhy 重复产生。</text>
-<rect x="584" y="210" width="448" height="409" rx="16" fill="#eaf2fd" stroke="#7da6d7" stroke-width="2"/>
-<text x="606" y="247" class="mono" text-anchor="start" font-size="28" font-weight="700" style="fill:#172743">rectangleGpu</text>
-<rect x="606" y="264" width="404" height="83" rx="10" fill="#ffffff" stroke="#bdcfe5" stroke-width="1.5"/>
-<text x="625" y="294" text-anchor="start" font-size="19" font-weight="700" style="fill:#1c63a8">CPU 域  ·  clk 40 MHz</text>
-<text x="625" y="323" text-anchor="start" font-size="16" font-weight="400" style="fill:#485976">MMIO 寄存器、START、busy / 完成计数</text>
-<text x="620" y="373" text-anchor="start" font-size="15" font-weight="700" style="fill:#1c63a8">↓ requestToggle 与作业参数</text>
-<text x="996" y="373" text-anchor="end" font-size="15" font-weight="700" style="fill:#6841a4">↑ doneTogglePhy</text>
-<text x="625" y="398" text-anchor="start" font-size="14" font-weight="400" style="fill:#485976">跨域经两级寄存同步</text>
-<rect x="606" y="411" width="404" height="187" rx="10" fill="#ffffff" stroke="#bdcfe5" stroke-width="1.5"/>
-<text x="625" y="443" text-anchor="start" font-size="19" font-weight="700" style="fill:#06796b">PHY 域  ·  phy_clk 80 MHz</text>
-<text x="625" y="473" text-anchor="start" font-size="17" font-weight="400" style="fill:#172743">裁剪矩形 → 计算 BACK 字节偏移</text>
-<text x="625" y="500" text-anchor="start" font-size="17" font-weight="400" style="fill:#172743">按行和 128 字节边界拆 burst</text>
-<text x="625" y="527" text-anchor="start" font-size="17" font-weight="400" style="fill:#172743">发描述符 → 送像素 → 等提交结果</text>
-<text x="625" y="554" text-anchor="start" font-size="17" font-weight="400" style="fill:#172743">等完成回包并校验 tag / 状态</text>
-<text x="625" y="581" text-anchor="start" font-size="16" font-weight="400" style="fill:#485976">本笔成功后推进地址或结束作业</text>
-<rect x="1340" y="209" width="264" height="224" rx="13" fill="#eef9f6" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="1357" y="237" class="mono" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">psramRequestIngress</text>
-<text x="1357" y="263" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">接收描述符并登记 pending</text>
-<text x="1357" y="285" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">轮转仲裁 CPU / GPU</text>
-<text x="1357" y="307" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">收齐写数据后提交 TX 槽</text>
-<text x="1357" y="329" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">返回提交成功或失败</text>
-<rect x="1340" y="455" width="264" height="88" rx="13" fill="#f5effd" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="1357" y="483" class="mono" text-anchor="start" font-size="16" font-weight="700" style="fill:#172743">psramResponseDispatcher</text>
-<text x="1357" y="509" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">从 RX 队首取回包，按来源分发</text>
-<rect x="1340" y="565" width="264" height="67" rx="13" fill="#f5f7fb" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="1357" y="593" class="mono" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">psramSwitcher</text>
-<text x="1357" y="619" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">用作换页屏障的忙信号</text>
-<text x="455" y="248" text-anchor="middle" font-size="16" font-weight="700" style="fill:#4b5d75">clk / phy_clk / reset_n</text>
-<path d="M 327 257 H 584" fill="none" stroke="#4b5d75" stroke-width="2.6" marker-end="url(#slate)"/>
-<text x="455" y="331" text-anchor="middle" font-size="16" font-weight="700" style="fill:#1c63a8">MMIO 请求 / 写入</text>
-<path d="M 327 340 H 584" fill="none" stroke="#1c63a8" stroke-width="2.6" marker-end="url(#blue)"/>
-<text x="455" y="386" text-anchor="middle" font-size="16" font-weight="700" style="fill:#1c63a8">MMIO 应答 / 读回</text>
-<path d="M 584 395 H 327" fill="none" stroke="#1c63a8" stroke-width="2.6" marker-end="url(#blue)"/>
-<text x="1185" y="243" text-anchor="middle" font-size="16" font-weight="700" style="fill:#06796b">gpu_req_valid + 描述符</text>
-<path d="M 1032 252 H 1340" fill="none" stroke="#06796b" stroke-width="2.6" marker-end="url(#teal)"/>
-<text x="1185" y="286" text-anchor="middle" font-size="16" font-weight="700" style="fill:#06796b">gpu_req_ready</text>
-<path d="M 1340 295 H 1032" fill="none" stroke="#06796b" stroke-width="2.6" marker-end="url(#teal)"/>
-<text x="1185" y="331" text-anchor="middle" font-size="16" font-weight="700" style="fill:#a2530d">gpu_w_valid + 写载荷</text>
-<path d="M 1032 340 H 1340" fill="none" stroke="#a2530d" stroke-width="2.6" marker-end="url(#amber)"/>
-<text x="1185" y="370" text-anchor="middle" font-size="16" font-weight="700" style="fill:#a2530d">gpu_w_ready</text>
-<path d="M 1340 379 H 1032" fill="none" stroke="#a2530d" stroke-width="2.6" marker-end="url(#amber)"/>
-<text x="1185" y="411" text-anchor="middle" font-size="16" font-weight="700" style="fill:#a2530d">gpu_submit_done / error</text>
-<path d="M 1340 420 H 1032" fill="none" stroke="#a2530d" stroke-width="2.6" marker-end="url(#amber)"/>
-<text x="1185" y="477" text-anchor="middle" font-size="16" font-weight="700" style="fill:#6841a4">gpu_rsp_valid + 回包字段</text>
-<path d="M 1340 486 H 1032" fill="none" stroke="#6841a4" stroke-width="2.6" marker-end="url(#purple)"/>
-<text x="1185" y="520" text-anchor="middle" font-size="16" font-weight="700" style="fill:#6841a4">gpu_rsp_ready</text>
-<path d="M 1032 529 H 1340" fill="none" stroke="#6841a4" stroke-width="2.6" marker-end="url(#purple)"/>
-<text x="1185" y="600" text-anchor="middle" font-size="16" font-weight="700" style="fill:#4b5d75">gpu_job_busy → back_producer_busy</text>
-<path d="M 1032 609 H 1340" fill="none" stroke="#4b5d75" stroke-width="2.6" marker-end="url(#slate)"/>
-<rect x="52" y="666" width="1576" height="156" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="75" y="701" text-anchor="start" font-size="23" font-weight="700" style="fill:#172743">PSRAM 子系统内的请求与回包</text>
-<text x="1605" y="699" text-anchor="end" font-size="15" font-weight="400" style="fill:#485976">入口、队列、执行器和分发器在 80 MHz PHY 域</text>
-<rect x="76" y="730" width="208" height="69" rx="13" fill="#f7faff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="93" y="758" class="mono" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">RequestIngress</text>
-<text x="93" y="784" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">装填并提交整笔请求</text>
-<rect x="324" y="730" width="164" height="69" rx="13" fill="#f7faff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="341" y="758" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">TX 环</text>
-<text x="341" y="784" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">8 槽 / 按序执行</text>
-<rect x="528" y="730" width="248" height="69" rx="13" fill="#f7faff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="545" y="758" class="mono" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">TransactionEngine</text>
-<text x="545" y="784" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">先预留 RX 槽，再发物理命令</text>
-<rect x="816" y="730" width="244" height="69" rx="13" fill="#f7faff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="833" y="758" class="mono" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">Switcher / PHY</text>
-<text x="833" y="784" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">读写 BACK，返回 done</text>
-<rect x="1100" y="730" width="177" height="69" rx="13" fill="#f7faff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="1117" y="758" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">RX 环</text>
-<text x="1117" y="784" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">8 槽 / 保存完成结果</text>
-<rect x="1317" y="730" width="287" height="69" rx="13" fill="#f7faff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="1334" y="758" class="mono" text-anchor="start" font-size="19" font-weight="700" style="fill:#172743">ResponseDispatcher</text>
-<text x="1334" y="784" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">完成回包送回 GPU</text>
-<path d="M 288 761 H 320" fill="none" stroke="#06796b" stroke-width="2.4" marker-end="url(#teal)"/>
-<path d="M 492 761 H 524" fill="none" stroke="#06796b" stroke-width="2.4" marker-end="url(#teal)"/>
-<path d="M 780 761 H 812" fill="none" stroke="#06796b" stroke-width="2.4" marker-end="url(#teal)"/>
-<path d="M 1281 761 H 1313" fill="none" stroke="#6841a4" stroke-width="2.4" marker-end="url(#purple)"/>
-<path d="M 816 783 H 780" fill="none" stroke="#06796b" stroke-width="2.4" marker-end="url(#teal)"/>
-<path d="M 652 800 V 811 H 1188 V 800" fill="none" stroke="#6841a4" stroke-width="2.2" marker-end="url(#purple)"/>
-<text x="52" y="858" text-anchor="start" font-size="24" font-weight="700" style="fill:#172743">端口速查</text>
-<text x="1628" y="857" text-anchor="end" font-size="15" font-weight="400" style="fill:#485976">入 / 出以 rectangleGpu 为参照。未标位宽的是单 bit。</text>
-<rect x="52" y="874" width="760" height="146" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="70" y="907" text-anchor="start" font-size="22" font-weight="700" style="fill:#4b5d75">时钟与复位  ·  rv32top → GPU</text>
-<text x="331" y="929" text-anchor="middle" font-size="13" font-weight="400" style="fill:#485976">方向</text>
-<text x="373" y="929" text-anchor="start" font-size="13" font-weight="400" style="fill:#485976">用途</text>
-<line x1="70" y1="936" x2="794" y2="936" stroke="#ccd8e8" stroke-width="1.5"/>
-<g data-port="clk" data-dir="input">
-<text x="71" y="959" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">clk</text>
-<text x="331" y="959" text-anchor="middle" font-size="15" font-weight="700" style="fill:#4b5d75">入</text>
-<text x="373" y="959" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">sysClk，40 MHz，驱动 CPU MMIO 侧。</text>
-</g>
-<g data-port="phy_clk" data-dir="input">
-<text x="71" y="982" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">phy_clk</text>
-<text x="331" y="982" text-anchor="middle" font-size="15" font-weight="700" style="fill:#4b5d75">入</text>
-<text x="373" y="982" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">psramClk，80 MHz，驱动绘制和事务接口。</text>
-</g>
-<g data-port="reset_n" data-dir="input">
-<text x="71" y="1005" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">reset_n</text>
-<text x="331" y="1005" text-anchor="middle" font-size="15" font-weight="700" style="fill:#4b5d75">入</text>
-<text x="373" y="1005" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">cpuReset_n，低有效，PHY 侧经复位同步。</text>
-</g>
-<rect x="52" y="1034" width="760" height="236" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="70" y="1067" text-anchor="start" font-size="22" font-weight="700" style="fill:#1c63a8">MMIO  ·  busManager ↔ GPU</text>
-<text x="331" y="1089" text-anchor="middle" font-size="13" font-weight="400" style="fill:#485976">方向</text>
-<text x="373" y="1089" text-anchor="start" font-size="13" font-weight="400" style="fill:#485976">用途</text>
-<line x1="70" y1="1096" x2="794" y2="1096" stroke="#ccd8e8" stroke-width="1.5"/>
-<g data-port="mmio_valid" data-dir="input">
-<text x="71" y="1119" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">mmio_valid</text>
-<text x="331" y="1119" text-anchor="middle" font-size="15" font-weight="700" style="fill:#1c63a8">入</text>
-<text x="373" y="1119" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">路由器发出一次 GPU 寄存器访问。</text>
-</g>
-<g data-port="mmio_ready" data-dir="output">
-<text x="71" y="1142" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">mmio_ready</text>
-<text x="331" y="1142" text-anchor="middle" font-size="15" font-weight="700" style="fill:#1c63a8">出</text>
-<text x="373" y="1142" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">确认本次寄存器访问，时钟沿后应答。</text>
-</g>
-<g data-port="mmio_addr" data-dir="input">
-<text x="71" y="1165" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">mmio_addr[11:0]</text>
-<text x="331" y="1165" text-anchor="middle" font-size="15" font-weight="700" style="fill:#1c63a8">入</text>
-<text x="373" y="1165" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">GPU 页内偏移，用于选寄存器。</text>
-</g>
-<g data-port="mmio_wdata" data-dir="input">
-<text x="71" y="1188" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">mmio_wdata[31:0]</text>
-<text x="331" y="1188" text-anchor="middle" font-size="15" font-weight="700" style="fill:#1c63a8">入</text>
-<text x="373" y="1188" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">参数或 START 的写入值。</text>
-</g>
-<g data-port="mmio_wstrb" data-dir="input">
-<text x="71" y="1211" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">mmio_wstrb[3:0]</text>
-<text x="331" y="1211" text-anchor="middle" font-size="15" font-weight="700" style="fill:#1c63a8">入</text>
-<text x="373" y="1211" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">字节写使能，全 0 表示读。</text>
-</g>
-<g data-port="mmio_rdata" data-dir="output">
-<text x="71" y="1234" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">mmio_rdata[31:0]</text>
-<text x="331" y="1234" text-anchor="middle" font-size="15" font-weight="700" style="fill:#1c63a8">出</text>
-<text x="373" y="1234" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">返回寄存器值，如 busy、完成计数。</text>
-</g>
-<text x="71" y="1257" text-anchor="start" font-size="14" font-weight="400" style="fill:#485976">页内 +0x04 状态 · +0x08～+0x18 参数 · +0x1C bit 0 START</text>
-<rect x="52" y="1284" width="760" height="130" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="70" y="1317" text-anchor="start" font-size="22" font-weight="700" style="fill:#4b5d75">作业状态  ·  GPU → psramSwitcher</text>
-<text x="331" y="1339" text-anchor="middle" font-size="13" font-weight="400" style="fill:#485976">方向</text>
-<text x="373" y="1339" text-anchor="start" font-size="13" font-weight="400" style="fill:#485976">用途</text>
-<line x1="70" y1="1346" x2="794" y2="1346" stroke="#ccd8e8" stroke-width="1.5"/>
-<g data-port="gpu_job_busy" data-dir="output">
-<text x="71" y="1369" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_job_busy</text>
-<text x="331" y="1369" text-anchor="middle" font-size="15" font-weight="700" style="fill:#4b5d75">出</text>
-<text x="373" y="1369" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">作业期间置位，换页请求须等 GPU 完成。</text>
-</g>
-<text x="71" y="1401" text-anchor="start" font-size="14" font-weight="400" style="fill:#485976">换页挂起时允许本作业继续提交。作业结束后等 BACK 排空和帧边界。</text>
-<rect x="52" y="1428" width="760" height="155" rx="13" fill="#eaf2fd" stroke="#bfd0e6" stroke-width="1.5"/>
-<text x="72" y="1462" text-anchor="start" font-size="22" font-weight="700" style="fill:#1c63a8">一次 CPU 作业，拆成多笔 PSRAM 写入</text>
-<text x="72" y="1493" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">CPU 写 X / Y / 宽 / 高 / 色，再写 START，参数一次性锁存。</text>
-<text x="72" y="1521" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">作业结束或出错后，doneTogglePhy 跨回 CPU 域，清 busy 并加计数。</text>
-<text x="72" y="1549" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">忙时 MMIO 仍应答，参数和 START 写入被忽略。</text>
-<rect x="836" y="874" width="792" height="260" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="854" y="907" text-anchor="start" font-size="22" font-weight="700" style="fill:#06796b">请求描述符  ·  GPU ↔ psramRequestIngress</text>
-<text x="1115" y="929" text-anchor="middle" font-size="13" font-weight="400" style="fill:#485976">方向</text>
-<text x="1157" y="929" text-anchor="start" font-size="13" font-weight="400" style="fill:#485976">用途</text>
-<line x1="854" y1="936" x2="1610" y2="936" stroke="#ccd8e8" stroke-width="1.5"/>
-<g data-port="gpu_req_valid" data-dir="output">
-<text x="855" y="959" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_req_valid</text>
-<text x="1115" y="959" text-anchor="middle" font-size="15" font-weight="700" style="fill:#06796b">出</text>
-<text x="1157" y="959" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">本笔地址、长度和 tag 已备好。</text>
-</g>
-<g data-port="gpu_req_ready" data-dir="input">
-<text x="855" y="982" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_req_ready</text>
-<text x="1115" y="982" text-anchor="middle" font-size="15" font-weight="700" style="fill:#06796b">入</text>
-<text x="1157" y="982" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">入口已收下描述符，GPU 转入写载荷。</text>
-</g>
-<g data-port="gpu_req_write" data-dir="output">
-<text x="855" y="1005" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_req_write</text>
-<text x="1115" y="1005" text-anchor="middle" font-size="15" font-weight="700" style="fill:#06796b">出</text>
-<text x="1157" y="1005" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">恒为 1，矩形 GPU 发写事务。</text>
-</g>
-<g data-port="gpu_req_tag" data-dir="output">
-<text x="855" y="1028" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_req_tag[15:0]</text>
-<text x="1115" y="1028" text-anchor="middle" font-size="15" font-weight="700" style="fill:#06796b">出</text>
-<text x="1157" y="1028" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">本笔事务标记，回包时比对。</text>
-</g>
-<g data-port="gpu_req_addr" data-dir="output">
-<text x="855" y="1051" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_req_addr[21:0]</text>
-<text x="1115" y="1051" text-anchor="middle" font-size="15" font-weight="700" style="fill:#06796b">出</text>
-<text x="1157" y="1051" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">当前 BACK die 内的字节偏移。</text>
-</g>
-<g data-port="gpu_req_length" data-dir="output">
-<text x="855" y="1074" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_req_length[7:0]</text>
-<text x="1115" y="1074" text-anchor="middle" font-size="15" font-weight="700" style="fill:#06796b">出</text>
-<text x="1157" y="1074" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">本笔字节数 = 像素数 × 2。</text>
-</g>
-<g data-port="gpu_req_flags" data-dir="output">
-<text x="855" y="1097" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_req_flags[15:0]</text>
-<text x="1115" y="1097" text-anchor="middle" font-size="15" font-weight="700" style="fill:#06796b">出</text>
-<text x="1157" y="1097" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">当前固定为 0。</text>
-</g>
-<text x="855" y="1121" text-anchor="start" font-size="14" font-weight="400" style="fill:#485976">描述符握手在 gpu_req_valid &amp;&amp; gpu_req_ready 同时为 1 时完成。</text>
-<rect x="836" y="1148" width="792" height="200" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="854" y="1181" text-anchor="start" font-size="22" font-weight="700" style="fill:#a2530d">写载荷  ·  GPU ↔ psramRequestIngress</text>
-<text x="1115" y="1203" text-anchor="middle" font-size="13" font-weight="400" style="fill:#485976">方向</text>
-<text x="1157" y="1203" text-anchor="start" font-size="13" font-weight="400" style="fill:#485976">用途</text>
-<line x1="854" y1="1210" x2="1610" y2="1210" stroke="#ccd8e8" stroke-width="1.5"/>
-<g data-port="gpu_w_valid" data-dir="output">
-<text x="855" y="1233" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_w_valid</text>
-<text x="1115" y="1233" text-anchor="middle" font-size="15" font-weight="700" style="fill:#a2530d">出</text>
-<text x="1157" y="1233" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">G_DATA 状态拉高，表示这一拍有写数据。</text>
-</g>
-<g data-port="gpu_w_ready" data-dir="input">
-<text x="855" y="1256" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_w_ready</text>
-<text x="1115" y="1256" text-anchor="middle" font-size="15" font-weight="700" style="fill:#a2530d">入</text>
-<text x="1157" y="1256" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">入口可收数据，两者同为 1 时接收一个像素。</text>
-</g>
-<g data-port="gpu_w_data" data-dir="output">
-<text x="855" y="1279" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_w_data[15:0]</text>
-<text x="1115" y="1279" text-anchor="middle" font-size="15" font-weight="700" style="fill:#a2530d">出</text>
-<text x="1157" y="1279" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">本作业锁存的 RGB565 颜色，每拍相同。</text>
-</g>
-<g data-port="gpu_w_mask" data-dir="output">
-<text x="855" y="1302" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_w_mask[1:0]</text>
-<text x="1115" y="1302" text-anchor="middle" font-size="15" font-weight="700" style="fill:#a2530d">出</text>
-<text x="1157" y="1302" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">固定 00，两个字节都写。</text>
-</g>
-<g data-port="gpu_w_last" data-dir="output">
-<text x="855" y="1325" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_w_last</text>
-<text x="1115" y="1325" text-anchor="middle" font-size="15" font-weight="700" style="fill:#a2530d">出</text>
-<text x="1157" y="1325" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">标记末个像素。入口按描述符长度计数。</text>
-</g>
-<rect x="836" y="1362" width="792" height="118" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="854" y="1395" text-anchor="start" font-size="22" font-weight="700" style="fill:#a2530d">提交结果  ·  psramRequestIngress → GPU</text>
-<text x="1115" y="1417" text-anchor="middle" font-size="13" font-weight="400" style="fill:#485976">方向</text>
-<text x="1157" y="1417" text-anchor="start" font-size="13" font-weight="400" style="fill:#485976">用途</text>
-<line x1="854" y1="1424" x2="1610" y2="1424" stroke="#ccd8e8" stroke-width="1.5"/>
-<g data-port="gpu_submit_done" data-dir="input">
-<text x="855" y="1447" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_submit_done</text>
-<text x="1115" y="1447" text-anchor="middle" font-size="15" font-weight="700" style="fill:#a2530d">入</text>
-<text x="1157" y="1447" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">载荷写齐，入口发出 TX commit。</text>
-</g>
-<g data-port="gpu_submit_error" data-dir="input">
-<text x="855" y="1470" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_submit_error</text>
-<text x="1115" y="1470" text-anchor="middle" font-size="15" font-weight="700" style="fill:#a2530d">入</text>
-<text x="1157" y="1470" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">提交失败，例如填帧超时，GPU 提前结束。</text>
-</g>
-<rect x="836" y="1494" width="792" height="200" rx="13" fill="#ffffff" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="854" y="1527" text-anchor="start" font-size="22" font-weight="700" style="fill:#6841a4">完成回包  ·  psramResponseDispatcher ↔ GPU</text>
-<text x="1115" y="1549" text-anchor="middle" font-size="13" font-weight="400" style="fill:#485976">方向</text>
-<text x="1157" y="1549" text-anchor="start" font-size="13" font-weight="400" style="fill:#485976">用途</text>
-<line x1="854" y1="1556" x2="1610" y2="1556" stroke="#ccd8e8" stroke-width="1.5"/>
-<g data-port="gpu_rsp_valid" data-dir="input">
-<text x="855" y="1579" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_rsp_valid</text>
-<text x="1115" y="1579" text-anchor="middle" font-size="15" font-weight="700" style="fill:#6841a4">入</text>
-<text x="1157" y="1579" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">RX 完成头已就绪，等待 GPU 接收。</text>
-</g>
-<g data-port="gpu_rsp_ready" data-dir="output">
-<text x="855" y="1602" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_rsp_ready</text>
-<text x="1115" y="1602" text-anchor="middle" font-size="15" font-weight="700" style="fill:#6841a4">出</text>
-<text x="1157" y="1602" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">GPU 等回包时拉高，两者同为 1 时接收。</text>
-</g>
-<g data-port="gpu_rsp_write" data-dir="input">
-<text x="855" y="1625" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_rsp_write</text>
-<text x="1115" y="1625" text-anchor="middle" font-size="15" font-weight="700" style="fill:#6841a4">入</text>
-<text x="1157" y="1625" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">应为 1，确认回包来自写事务。</text>
-</g>
-<g data-port="gpu_rsp_tag" data-dir="input">
-<text x="855" y="1648" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_rsp_tag[15:0]</text>
-<text x="1115" y="1648" text-anchor="middle" font-size="15" font-weight="700" style="fill:#6841a4">入</text>
-<text x="1157" y="1648" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">应与本笔 gpu_req_tag 相同。</text>
-</g>
-<g data-port="gpu_rsp_status" data-dir="input">
-<text x="855" y="1671" class="mono" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">gpu_rsp_status[7:0]</text>
-<text x="1115" y="1671" text-anchor="middle" font-size="15" font-weight="700" style="fill:#6841a4">入</text>
-<text x="1157" y="1671" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">0 表示成功，其余为错误状态。</text>
-</g>
-<rect x="52" y="1597" width="760" height="85" rx="13" fill="#f5effd" stroke="#d7c8ed" stroke-width="1.5"/>
-<text x="72" y="1631" text-anchor="start" font-size="20" font-weight="700" style="fill:#6841a4">同一个矩形的 burst 逐笔执行</text>
-<text x="72" y="1658" text-anchor="start" font-size="16" font-weight="400" style="fill:#172743">描述符握手 → 写载荷 → TX 提交 → RX 回包成功 → 生成下一笔。</text>
-<line x1="52" y1="1707" x2="1628" y2="1707" stroke="#ccd8e8" stroke-width="1.5"/>
-<text x="52" y="1732" text-anchor="start" font-size="15" font-weight="400" style="fill:#485976">依据  rv32top.v  ·  rectangleGpu.v  ·  psramSubsystem.v  ·  psramBackFabric.v</text>
+<rect x="0" y="0" width="2000" height="2240" rx="0" fill="#eef3f9" stroke="none" stroke-width="2"/>
+<text x="60" y="65" font-size="39" font-weight="700" text-anchor="start">rectangleGpu · 三模式数据通路与完整端口</text>
+<text x="60" y="108" font-size="22" font-weight="400" text-anchor="start">2026-12-04 源码核对 · 模式0矩形 / 1图块 / 2 ASCII · 所有方向均以 rectangleGpu 为参照</text>
+<rect x="40" y="140" width="1920" height="570" rx="22" fill="#ffffff" stroke="#cbd8e6" stroke-width="2"/>
+<text x="70" y="184" font-size="28" font-weight="700" text-anchor="start">连接关系</text>
+<text x="1930" y="182" font-size="20" font-weight="400" text-anchor="end">START锁存一份作业：CPU40 MHz → toggle CDC → PHY80 MHz</text>
+<rect x="70" y="210" width="470" height="145" rx="16" fill="#eaf3ff" stroke="#2563a6" stroke-width="2"/>
+<a xlink:href="../rv32/busMember/busManager.v">
+<text x="88" y="244" font-size="25" font-weight="700" text-anchor="start">CPU / busManager</text>
+</a>
+<text x="88" y="277" font-size="21" font-weight="400" text-anchor="start">0x0300_f000 GPU控制页</text>
+<text x="88" y="305" font-size="21" font-weight="400" text-anchor="start">MMIO应答不代表绘制完成</text>
+<rect x="730" y="210" width="540" height="330" rx="16" fill="#fff3e5" stroke="#b86a14" stroke-width="2"/>
+<a xlink:href="../rv32/GPU/rectangleGpu.v">
+<text x="748" y="244" font-size="25" font-weight="700" text-anchor="start">rectangleGpu</text>
+</a>
+<text x="748" y="277" font-size="21" font-weight="400" text-anchor="start">40 MHz：参数锁存 / BUSY / ERROR</text>
+<text x="748" y="305" font-size="21" font-weight="400" text-anchor="start">80 MHz：裁剪 → 地址 → 像素 → 突发</text>
+<text x="748" y="333" font-size="21" font-weight="400" text-anchor="start">模式0：纯色RGB565矩形</text>
+<text x="748" y="361" font-size="21" font-weight="400" text-anchor="start">模式1：16×16图块，独立16色调色板</text>
+<text x="748" y="389" font-size="21" font-weight="400" text-anchor="start">模式2：8×16 ASCII，前/背景RGXB5515</text>
+<text x="748" y="417" font-size="21" font-weight="400" text-anchor="start">只用源字/输出像素寄存器，无整图中转</text>
+<text x="748" y="445" font-size="21" font-weight="400" text-anchor="start">检查真实RX完成后推进下一笔突发</text>
+<rect x="70" y="440" width="470" height="170" rx="16" fill="#fff3e5" stroke="#b86a14" stroke-width="2"/>
+<a xlink:href="../rv32/GPU/gpuFontMemory.v">
+<text x="88" y="474" font-size="25" font-weight="700" text-anchor="start">gpuFontMemory · FNT2</text>
+</a>
+<text x="88" y="507" font-size="21" font-weight="400" text-anchor="start">端口已在rv32top完整接通</text>
+<text x="88" y="535" font-size="21" font-weight="400" text-anchor="start">6 KiB图块记录 + 2 KiB ASCII</text>
+<text x="88" y="563" font-size="21" font-weight="400" text-anchor="start">GPU按16位字索引读；CPU负责装载</text>
+<text x="88" y="591" font-size="21" font-weight="400" text-anchor="start">CPU访问优先，需等ready / data_valid</text>
+<rect x="1460" y="210" width="470" height="145" rx="16" fill="#fff3e5" stroke="#b86a14" stroke-width="2"/>
+<a xlink:href="../rv32/PSRAM/psramRequestIngress.v">
+<text x="1478" y="244" font-size="25" font-weight="700" text-anchor="start">psramRequestIngress</text>
+</a>
+<text x="1478" y="277" font-size="21" font-weight="400" text-anchor="start">描述符 + 16位像素载荷 → TX环</text>
+<text x="1478" y="305" font-size="21" font-weight="400" text-anchor="start">submit只表示TX提交结果</text>
+<rect x="1460" y="460" width="470" height="150" rx="16" fill="#fff3e5" stroke="#b86a14" stroke-width="2"/>
+<a xlink:href="../rv32/PSRAM/psramResponseDispatcher.v">
+<text x="1478" y="494" font-size="25" font-weight="700" text-anchor="start">psramResponseDispatcher</text>
+</a>
+<text x="1478" y="527" font-size="21" font-weight="400" text-anchor="start">从RX环取真实PSRAM完成包</text>
+<text x="1478" y="555" font-size="21" font-weight="400" text-anchor="start">返回方向 / tag / status</text>
+<text x="1478" y="583" font-size="21" font-weight="400" text-anchor="start">GPU检查匹配后才推进或报错</text>
+<polyline class="wire" points="540,280 730,280" stroke="#2563a6" marker-end="url(#arrow-cpu)" marker-start="url(#arrow-cpu)"/>
+<text x="635" y="265" text-anchor="middle" font-size="18" style="paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round">MMIO 40 MHz</text>
+<polyline class="wire" points="730,465 540,465" stroke="#b86a14" marker-end="url(#arrow-back)"/>
+<text x="635" y="451" text-anchor="middle" font-size="18" style="paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round">valid / word_addr</text>
+<polyline class="wire" points="540,520 730,520" stroke="#b86a14" marker-end="url(#arrow-back)"/>
+<text x="635" y="506" text-anchor="middle" font-size="18" style="paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round">ready / data / valid</text>
+<polyline class="wire" points="1270,270 1460,270" stroke="#b86a14" marker-end="url(#arrow-back)"/>
+<text x="1365" y="253" text-anchor="middle" font-size="18" style="paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round">req / ready</text>
+<polyline class="wire" points="1270,325 1460,325" stroke="#b86a14" marker-end="url(#arrow-back)"/>
+<text x="1365" y="309" text-anchor="middle" font-size="18" style="paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round">data / mask / last</text>
+<polyline class="wire" points="1695,355 1695,407 1385,407 1385,380 1270,380" stroke="#b86a14" marker-end="url(#arrow-back)"/>
+<text x="1570" y="401" text-anchor="middle" font-size="18" style="paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round">submit_done / error</text>
+<polyline class="wire" points="1460,530 1270,530" stroke="#b86a14" marker-end="url(#arrow-back)"/>
+<text x="1365" y="513" text-anchor="middle" font-size="18" style="paint-order:stroke;stroke:white;stroke-width:7;stroke-linejoin:round">RX rsp / ready</text>
+<rect x="730" y="600" width="540" height="80" rx="16" fill="#f1edff" stroke="#7554ad" stroke-width="2"/>
+<a xlink:href="../rv32/PSRAM/psramSubsystem.v">
+<text x="748" y="634" font-size="25" font-weight="700" text-anchor="start">gpu_job_busy → 换帧屏障</text>
+</a>
+<text x="748" y="667" font-size="21" font-weight="400" text-anchor="start">整作业结束后才允许交换BACK角色</text>
+<polyline class="wire" points="1000,540 1000,600" stroke="#7554ad" marker-end="url(#arrow-control)"/>
+<rect x="70" y="750" width="900" height="1060" rx="16" fill="#ffffff" stroke="#cbd8e6" stroke-width="2"/>
+<text x="88" y="786" font-size="26" font-weight="700" text-anchor="start">CPU、素材与换帧（15端口）</text>
+<text x="88" y="827" font-size="20" font-weight="700" text-anchor="start">信号与位宽</text>
+<text x="435" y="827" font-size="20" font-weight="700" text-anchor="start">方向</text>
+<text x="505" y="827" font-size="20" font-weight="700" text-anchor="start">作用 / 有效条件</text>
+<rect x="71" y="850" width="898" height="34" rx="0" fill="#eaf0f8" stroke="none" stroke-width="2"/>
+<text x="88" y="875" font-size="20" font-weight="700" text-anchor="start">时钟与复位</text>
+<text x="88" y="911" font-size="17" font-weight="400" text-anchor="start" class="mono">clk</text>
+<text x="435" y="911" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="911" font-size="19" font-weight="400" text-anchor="start">CPU/MMIO域40 MHz</text>
+<text x="88" y="952" font-size="17" font-weight="400" text-anchor="start" class="mono">phy_clk</text>
+<text x="435" y="952" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="952" font-size="19" font-weight="400" text-anchor="start">绘制/PSRAM事务域80 MHz</text>
+<text x="88" y="993" font-size="17" font-weight="400" text-anchor="start" class="mono">reset_n</text>
+<text x="435" y="993" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="993" font-size="19" font-weight="400" text-anchor="start">低有效模块复位</text>
+<rect x="71" y="1007" width="898" height="34" rx="0" fill="#eaf0f8" stroke="none" stroke-width="2"/>
+<text x="88" y="1032" font-size="20" font-weight="700" text-anchor="start">CPU MMIO：请求保持到ready；wstrb=0表示读</text>
+<text x="88" y="1068" font-size="17" font-weight="400" text-anchor="start" class="mono">mmio_valid</text>
+<text x="435" y="1068" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="1068" font-size="19" font-weight="400" text-anchor="start">总线访问有效</text>
+<text x="88" y="1109" font-size="17" font-weight="400" text-anchor="start" class="mono">mmio_ready</text>
+<text x="435" y="1109" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="505" y="1109" font-size="19" font-weight="400" text-anchor="start">该次访问应答</text>
+<text x="88" y="1150" font-size="17" font-weight="400" text-anchor="start" class="mono">mmio_addr[11:0]</text>
+<text x="435" y="1150" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="1150" font-size="19" font-weight="400" text-anchor="start">控制页内字节偏移</text>
+<text x="88" y="1191" font-size="17" font-weight="400" text-anchor="start" class="mono">mmio_wdata[31:0]</text>
+<text x="435" y="1191" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="1191" font-size="19" font-weight="400" text-anchor="start">写数据</text>
+<text x="88" y="1232" font-size="17" font-weight="400" text-anchor="start" class="mono">mmio_wstrb[3:0]</text>
+<text x="435" y="1232" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="1232" font-size="19" font-weight="400" text-anchor="start">字节写使能，1表示写</text>
+<text x="88" y="1273" font-size="17" font-weight="400" text-anchor="start" class="mono">mmio_rdata[31:0]</text>
+<text x="435" y="1273" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="505" y="1273" font-size="19" font-weight="400" text-anchor="start">读回寄存器值</text>
+<rect x="71" y="1287" width="898" height="34" rx="0" fill="#eaf0f8" stroke="none" stroke-width="2"/>
+<text x="88" y="1312" font-size="20" font-weight="700" text-anchor="start">素材读取：请求握手后，另等data_valid采样数据</text>
+<text x="88" y="1348" font-size="17" font-weight="400" text-anchor="start" class="mono">font_read_valid</text>
+<text x="435" y="1348" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="505" y="1348" font-size="19" font-weight="400" text-anchor="start">请求一个16位源字</text>
+<text x="88" y="1389" font-size="17" font-weight="400" text-anchor="start" class="mono">font_read_ready</text>
+<text x="435" y="1389" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="1389" font-size="19" font-weight="400" text-anchor="start">素材RAM接受请求</text>
+<text x="88" y="1430" font-size="17" font-weight="400" text-anchor="start" class="mono">font_read_word_addr[11:0]</text>
+<text x="435" y="1430" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="505" y="1430" font-size="19" font-weight="400" text-anchor="start">相对8 KiB素材区的字索引0..4095</text>
+<text x="88" y="1471" font-size="17" font-weight="400" text-anchor="start" class="mono">font_read_data[15:0]</text>
+<text x="435" y="1471" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="1471" font-size="19" font-weight="400" text-anchor="start">返回调色板/图块/字模源字</text>
+<text x="88" y="1512" font-size="17" font-weight="400" text-anchor="start" class="mono">font_read_data_valid</text>
+<text x="435" y="1512" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="505" y="1512" font-size="19" font-weight="400" text-anchor="start">此时源字数据有效</text>
+<rect x="71" y="1526" width="898" height="34" rx="0" fill="#eaf0f8" stroke="none" stroke-width="2"/>
+<text x="88" y="1551" font-size="20" font-weight="700" text-anchor="start">换帧协调</text>
+<text x="88" y="1587" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_job_busy</text>
+<text x="435" y="1587" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="505" y="1587" font-size="19" font-weight="400" text-anchor="start">包含裁剪、素材读和回包等待的整作业</text>
+<rect x="1030" y="750" width="900" height="1060" rx="16" fill="#ffffff" stroke="#cbd8e6" stroke-width="2"/>
+<text x="1048" y="786" font-size="26" font-weight="700" text-anchor="start">BACK请求与完成（19端口）</text>
+<text x="1048" y="827" font-size="20" font-weight="700" text-anchor="start">信号与位宽</text>
+<text x="1395" y="827" font-size="20" font-weight="700" text-anchor="start">方向</text>
+<text x="1465" y="827" font-size="20" font-weight="700" text-anchor="start">作用 / 有效条件</text>
+<rect x="1031" y="850" width="898" height="34" rx="0" fill="#eaf0f8" stroke="none" stroke-width="2"/>
+<text x="1048" y="875" font-size="20" font-weight="700" text-anchor="start">BACK描述符：valid &amp;&amp; ready接受一笔突发</text>
+<text x="1048" y="911" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_req_valid</text>
+<text x="1395" y="911" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="911" font-size="19" font-weight="400" text-anchor="start">请求描述符有效</text>
+<text x="1048" y="952" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_req_ready</text>
+<text x="1395" y="952" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="1465" y="952" font-size="19" font-weight="400" text-anchor="start">事务入口可接收</text>
+<text x="1048" y="993" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_req_write</text>
+<text x="1395" y="993" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="993" font-size="19" font-weight="400" text-anchor="start">恒1：GPU只写BACK</text>
+<text x="1048" y="1034" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_req_tag[15:0]</text>
+<text x="1395" y="1034" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1034" font-size="19" font-weight="400" text-anchor="start">与完成包匹配的事务tag</text>
+<text x="1048" y="1075" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_req_addr[21:0]</text>
+<text x="1395" y="1075" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1075" font-size="19" font-weight="400" text-anchor="start">当前BACK内字节偏移</text>
+<text x="1048" y="1116" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_req_length[7:0]</text>
+<text x="1395" y="1116" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1116" font-size="19" font-weight="400" text-anchor="start">字节数，2..128（偶数）</text>
+<text x="1048" y="1157" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_req_flags[15:0]</text>
+<text x="1395" y="1157" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1157" font-size="19" font-weight="400" text-anchor="start">当前恒0</text>
+<rect x="1031" y="1171" width="898" height="34" rx="0" fill="#eaf0f8" stroke="none" stroke-width="2"/>
+<text x="1048" y="1196" font-size="20" font-weight="700" text-anchor="start">写载荷：valid &amp;&amp; ready接收一个像素</text>
+<text x="1048" y="1232" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_w_valid</text>
+<text x="1395" y="1232" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1232" font-size="19" font-weight="400" text-anchor="start">当前像素有效，等待时保持</text>
+<text x="1048" y="1273" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_w_ready</text>
+<text x="1395" y="1273" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="1465" y="1273" font-size="19" font-weight="400" text-anchor="start">入口接受一个16位像素</text>
+<text x="1048" y="1314" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_w_data[15:0]</text>
+<text x="1395" y="1314" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1314" font-size="19" font-weight="400" text-anchor="start">RGB565像素</text>
+<text x="1048" y="1355" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_w_mask[1:0]</text>
+<text x="1395" y="1355" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1355" font-size="19" font-weight="400" text-anchor="start">1抑制该字节，透明像素=11</text>
+<text x="1048" y="1396" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_w_last</text>
+<text x="1395" y="1396" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1396" font-size="19" font-weight="400" text-anchor="start">本突发最后一个像素</text>
+<rect x="1031" y="1410" width="898" height="34" rx="0" fill="#eaf0f8" stroke="none" stroke-width="2"/>
+<text x="1048" y="1435" font-size="20" font-weight="700" text-anchor="start">TX提交反馈：不是物理写入完成</text>
+<text x="1048" y="1471" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_submit_done</text>
+<text x="1395" y="1471" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="1465" y="1471" font-size="19" font-weight="400" text-anchor="start">TX事务已经commit</text>
+<text x="1048" y="1512" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_submit_error</text>
+<text x="1395" y="1512" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="1465" y="1512" font-size="19" font-weight="400" text-anchor="start">入口提交失败</text>
+<rect x="1031" y="1526" width="898" height="34" rx="0" fill="#eaf0f8" stroke="none" stroke-width="2"/>
+<text x="1048" y="1551" font-size="20" font-weight="700" text-anchor="start">RX完成：valid &amp;&amp; ready取完成包</text>
+<text x="1048" y="1587" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_rsp_valid</text>
+<text x="1395" y="1587" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="1465" y="1587" font-size="19" font-weight="400" text-anchor="start">真实PSRAM完成包有效</text>
+<text x="1048" y="1628" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_rsp_ready</text>
+<text x="1395" y="1628" font-size="19" font-weight="400" text-anchor="start">出</text>
+<text x="1465" y="1628" font-size="19" font-weight="400" text-anchor="start">GPU当前可接收完成包</text>
+<text x="1048" y="1669" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_rsp_write</text>
+<text x="1395" y="1669" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="1465" y="1669" font-size="19" font-weight="400" text-anchor="start">完成包方向，应为写</text>
+<text x="1048" y="1710" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_rsp_tag[15:0]</text>
+<text x="1395" y="1710" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="1465" y="1710" font-size="19" font-weight="400" text-anchor="start">必须与提交tag匹配</text>
+<text x="1048" y="1751" font-size="17" font-weight="400" text-anchor="start" class="mono">gpu_rsp_status[7:0]</text>
+<text x="1395" y="1751" font-size="19" font-weight="400" text-anchor="start">入</text>
+<text x="1465" y="1751" font-size="19" font-weight="400" text-anchor="start">完成状态，成功为0</text>
+<rect x="70" y="1850" width="900" height="225" rx="16" fill="#eaf3ff" stroke="#2563a6" stroke-width="2"/>
+<a xlink:href="../hostutil/include/GPU.md">
+<text x="88" y="1884" font-size="25" font-weight="700" text-anchor="start">软件如何判断作业完成</text>
+</a>
+<text x="88" y="1917" font-size="21" font-weight="400" text-anchor="start">一份参数、一个在途作业；BUSY时参数/START写入应答但被忽略。</text>
+<text x="88" y="1945" font-size="21" font-weight="400" text-anchor="start">START清旧错误；等BUSY=0再读ERROR，Async成功仅代表发出START。</text>
+<text x="88" y="1973" font-size="21" font-weight="400" text-anchor="start">ERROR：0成功 / 1参数非法 / 2入口提交失败 / 3完成包异常。</text>
+<text x="88" y="2001" font-size="21" font-weight="400" text-anchor="start">完成计数含失败、空矩形和被完全裁剪的作业，16位回绕。</text>
+<text x="88" y="2029" font-size="21" font-weight="400" text-anchor="start">填充/绘制完成并确认成功后，再请求帧边界交换。</text>
+<rect x="1030" y="1850" width="900" height="225" rx="16" fill="#fff3e5" stroke="#b86a14" stroke-width="2"/>
+<a xlink:href="../hostutil/include/GPU_Font.md">
+<text x="1048" y="1884" font-size="25" font-weight="700" text-anchor="start">素材与像素语义</text>
+</a>
+<text x="1048" y="1917" font-size="21" font-weight="400" text-anchor="start">CPU的SRC_ADDR是完整素材MMIO地址；内部font端口是16位字索引。</text>
+<text x="1048" y="1945" font-size="21" font-weight="400" text-anchor="start">图块160 B：32 B RGB565调色板 + 128 B四位索引；索引0透明。</text>
+<text x="1048" y="1973" font-size="21" font-weight="400" text-anchor="start">ASCII每字16 B，bit7在左；RGXB5515的X=bit5控制是否绘制。</text>
+<text x="1048" y="2001" font-size="21" font-weight="400" text-anchor="start">纯色矩形mask=00；透明像素mask=11，均表示PHY字节写屏蔽。</text>
+<text x="1048" y="2029" font-size="21" font-weight="400" text-anchor="start">两种素材模式走已接通的FNT2读端口，没有GPU写素材/scratch接口。</text>
+<a xlink:href="PROJECT_ARCHITECTURE.svg">
+<text x="70" y="2135" font-size="23" font-weight="700" text-anchor="start">系统架构总览 →</text>
+</a>
+<a xlink:href="PSRAM_GPU_SOFTWARE_AND_RTL.md">
+<text x="570" y="2135" font-size="23" font-weight="700" text-anchor="start">系统软件与RTL →</text>
+</a>
+<a xlink:href="../hostutil/include/GPU.md">
+<text x="1070" y="2135" font-size="23" font-weight="700" text-anchor="start">GPU寄存器与使用方式 →</text>
+</a>
+<a xlink:href="VALIDATION_STATUS.md">
+<text x="1610" y="2135" font-size="23" font-weight="700" text-anchor="start">验证状态 →</text>
+</a>
+<text x="70" y="2200" font-size="21" font-weight="400" text-anchor="start">生成源：docs/update_diagrams.py · 参数裁剪、突发长度与回包顺序请结合RTL和外设手册阅读。</text>
 </svg>

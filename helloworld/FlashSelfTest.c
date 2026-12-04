@@ -134,15 +134,16 @@ static void diagnose_window_writes(void)
     /* Diagnostics change cache only. finish discards both dirty windows. */
 }
 
-/* The strong definition replaces IRQ.c's weak empty Flash IRQ handler.
- * No strings, lookup tables, or other Flash data are accessed here. */
-void IRQ_Ch1_Handler(void)
+/* 自检通过标准 Flash_IRQ 的回调观察事件，不再定义或覆盖 CH1 中断入口。
+ * 仅测试7对已知的两条 JIT 指令作显式授权；这不是驱动的默认 NX 策略。 */
+static int selftest_flash_event(const FlashIRQEvent *event)
 {
-    uint32_t flags = Flash_Flags();
-    uint32_t address = FLASH_FAULT_ADDR_REG;
+    uint32_t flags = event->flags;
+    uint32_t address = event->address;
+    int handled = 0;
     irq_flags = flags;
     irq_address = address;
-    irq_info = FLASH_FAULT_INFO_REG;
+    irq_info = event->info;
     if ((flags & FLASH_FAULT_EXEC) && executable_address != 0u &&
         (address == executable_address || address == executable_address + 4u) &&
         !(FLASH_STATUS_REG & FLASH_BUSY)) {
@@ -152,9 +153,11 @@ void IRQ_Ch1_Handler(void)
             address == executable_address ? 0x02a00513u : 0x00008067u;
         Flash_SetWriteExecutable(old_policy != 0u);
         ++repaired;
+        handled = 1;
     }
-    Flash_Acknowledge(flags);
+    /* 事件已由固定驱动快照和 ACK；返回1只表示上面的已知取指确实已恢复。 */
     ++irq_count;
+    return handled;
 }
 
 static int wait_irq(uint32_t previous)
@@ -226,10 +229,16 @@ int FlashSelfTest_Run(void)
     uint32_t saved_crc, value, first_flags, previous, seen, code_value;
     unsigned i;
     int ok, touched_flash = 0, windows_ok, assets_ok = 0, prerequisites_ok = 0;
+    int previous_auto_refill;
+    FlashIRQCallback previous_callback;
     passed = failed = 0;
     irq_count = irq_flags = irq_address = irq_info = 0;
     executable_address = repaired = 0;
     IRQ_Init();
+    /* 原有控制器测试需要自己掌握窗口，暂时只观察事件，不让缺页测试换掉备份页。
+     * 固定 Flash_IRQ 仍负责快照/ACK，退出时恢复应用策略。 */
+    previous_auto_refill = Flash_SetIRQAutoRefill(0);
+    previous_callback = Flash_SetIRQCallback(selftest_flash_event);
     Flash_Acknowledge(ALL_FLAGS);
     IRQ_Enable(IRQ_CH1);
     FIRMWARE_LOG(
@@ -391,6 +400,8 @@ finish:
     windows_ok = restore_constants();
     if (windows_ok && prerequisites_ok) assets_ok = constants_match();
     Flash_Acknowledge(ALL_FLAGS);
+    Flash_SetIRQCallback(previous_callback);
+    Flash_SetIRQAutoRefill(previous_auto_refill);
     IRQ_Enable(IRQ_CH1);
     if ((!windows_ok && prerequisites_ok) || touched_flash)
         result(11u, 0, FLASH_RESULT_REG);

@@ -14,13 +14,23 @@
 /* PSRAM status register: bit0 = initDone. */
     .equ PSRAM_STATUS,   0x03000004
 
-/* Emit boot text from instruction immediates: no .rodata before Flash init. */
+/* 裸发送一个立即数字节：仅使用 t0/t2/t3/ra，不访问栈或数据 RAM。 */
     .macro BOOT_BYTE value
     li      t2, \value
     jal     ra, .Lboot_emit
     .endm
 
+#include "FirmwareBoot.inc"
+
 _start:
+    /* CPU 从 0x100 进入后先输出完整版本和欢迎行，再建立 C 运行环境。
+     * BOOT_BANNER 由构建工具从完整字符串生成，版本与后续 C 日志一致。
+     * 此时只取指、轮询 UART 和写 TX 寄存器，不读 .data/.bss/.rodata。 */
+    li      t0, UART_TX_DATA
+    BOOT_BANNER
+
+    .globl __boot_banner_end
+__boot_banner_end:
     /* Establish the RISC-V ABI registers before entering C code. */
     .option push
     .option norelax
@@ -57,14 +67,10 @@ _start:
      * 再写一次 CR0 才算初始化好。这期间读状态寄存器是安全的；CPU事务邮箱
      * 尚未开放提交，所以在这里等掉，main里的第一次队列访问不会看起来像死机。
      *
-     * 欢迎日志在 DATA_RAM 初始化后打印，再初始化 Flash，最后轮询状态。
-     * 这里仍显式等待，避免依赖日志长度或 SPI 初始化耗时。
+     * 欢迎行已经在最早的汇编阶段输出。这里仍显式等待，避免依赖日志长度
+     * 或 SPI 初始化耗时。
      */
 .Lwait_psram:
-#ifdef FLASH_SELFTEST_FIRMWARE
-    /* A whole versioned line from DATA_RAM; no Flash reads or byte literals. */
-    call    FirmwareLog_Boot
-#endif
     /* IRQ machinery and Flash boot windows use only always-resident code/data. */
     call    IRQ_Init
     call    Flash_Init

@@ -2,6 +2,7 @@
  * IRQ_WriteMask 使用 PicoRV32 私有 maskirq 指令；外设 ACK 由各 handler 负责。 */
 
 #include "IRQ.h"
+#include "Flash.h"
 
 /* 4 个通道对应的硬件位。加通道时这里、头文件、irq_dispatch 一起改。 */
 #define IRQ_ALL_BITS    ((1u << IRQ_CH0) | (1u << IRQ_CH1) | \
@@ -34,11 +35,10 @@ static void IRQ_WriteMask(uint32_t mask)
 }
 
 /*
- * 4 个处理函数的 weak 空实现。weak 只加在这里（定义处），上面头文件的声明不带
- * 属性，所以你在别的 .c 里写的同名函数是强符号，链接时会盖掉这些空壳。
+ * CH0/CH2/CH3 保留可覆盖的空实现；CH1 固定连接 Flash.c 中的强符号 Flash_IRQ，
+ * 不再提供 IRQ_Ch1_Handler 或 weak 回退，避免漏链接驱动时中断被空函数吞掉。
  */
 __attribute__((weak)) void IRQ_Ch0_Handler(void) { }
-__attribute__((weak)) void IRQ_Ch1_Handler(void) { }
 __attribute__((weak)) void IRQ_Ch2_Handler(void) { }
 __attribute__((weak)) void IRQ_Ch3_Handler(void) { }
 
@@ -73,6 +73,13 @@ void IRQ_Disable(uint16_t channel)
     IRQ_WriteMask(s_masked);
 }
 
+int IRQ_IsEnabled(uint16_t channel)
+{
+    if (channel > 31u)
+        return 0;
+    return (s_masked & ((uint32_t)1u << channel)) == 0u;
+}
+
 uint16_t IRQ_Unhandled(void)
 {
     /* 保留历史 OR 掩码供调试；读取不清除，统计范围受 uint16_t 限制。 */
@@ -103,7 +110,7 @@ void irq_dispatch(uint32_t pending)
         IRQ_Ch0_Handler();
 
     if (pending & (1u << IRQ_CH1))
-        IRQ_Ch1_Handler();
+        Flash_IRQ();
 
     if (pending & (1u << IRQ_CH2))
         IRQ_Ch2_Handler();

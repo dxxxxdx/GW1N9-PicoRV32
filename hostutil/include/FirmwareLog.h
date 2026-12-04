@@ -9,7 +9,10 @@
 
 /** 输出 [FW YYYYMMDD_HHMMSS] 和一个空格，不输出正文或换行。 */
 void FirmwareLog_Prefix(void);
-/** 输出带版本号的启动欢迎行；供 start.S 在 .data/.bss 初始化之后调用。 */
+/**
+ * C 环境就绪后可选用来重打版本和欢迎行，依赖 DATA_RAM 已初始化。
+ * 最早的启动欢迎行由 start.S 裸汇编直接输出，不调用本函数。
+ */
 void FirmwareLog_Boot(void);
 
 /**
